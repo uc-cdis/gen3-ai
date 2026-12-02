@@ -7,7 +7,13 @@ class AiModelRepoServiceMetrics(ServiceMetrics):
     """Service metrics collector for the Gen3 AI model repo service."""
 
     def add_models_count_metric(self, model_count: int, **labels) -> None:
-        """Set a gauge for the current number of model repositories."""
+        """
+        Set a gauge for the current number of model repositories.
+
+        Args:
+            model_count (int): Model count used by this operation.
+            **labels (Any): Labels used by this operation.
+        """
         if not self.metrics_client.enabled:
             return
         self.metrics_client.set_gauge(
@@ -18,7 +24,13 @@ class AiModelRepoServiceMetrics(ServiceMetrics):
         )
 
     def add_stored_files_count_metric(self, file_count: int, **labels) -> None:
-        """Set a gauge for the current number of tracked files."""
+        """
+        Set a gauge for the current number of tracked files.
+
+        Args:
+            file_count (int): File count used by this operation.
+            **labels (Any): Labels used by this operation.
+        """
         if not self.metrics_client.enabled:
             return
         self.metrics_client.set_gauge(
@@ -29,7 +41,13 @@ class AiModelRepoServiceMetrics(ServiceMetrics):
         )
 
     def add_stored_models_size_metric(self, total_size_bytes: int, **labels) -> None:
-        """Set a gauge for total stored model size in bytes."""
+        """
+        Set a gauge for total stored model size in bytes.
+
+        Args:
+            total_size_bytes (int): Total size bytes used by this operation.
+            **labels (Any): Labels used by this operation.
+        """
         if not self.metrics_client.enabled:
             return
         self.metrics_client.set_gauge(

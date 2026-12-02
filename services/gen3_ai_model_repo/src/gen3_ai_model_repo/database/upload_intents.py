@@ -18,12 +18,22 @@ async def reserve_upload(
     intent_id: UUID | None = None,
 ) -> UUID:
     """
-    Reserve quota and persist an upload intent atomically.
+        Reserve quota and persist an upload intent atomically.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+            revision (str): Revision receiving the upload.
+            file_name (str): Client filename.
+            object_key (str): Storage object key.
+            checksum_sha256 (str): Expected SHA-256 checksum.
+            requested_bytes (int): Number of bytes reserved for the upload.
+            intent_id (UUID | None): Optional caller-supplied intent identifier.
 
     Returns:
-        UUID: The durable upload intent identifier.
-    Raises:
-        ValueError: If the active quota is exhausted.
+            UUID: The durable upload intent identifier.
+        Raises:
+            ValueError: If the active quota is exhausted.
     """
     intent_id = intent_id or uuid4()
     expires = datetime.now(UTC) + timedelta(seconds=config.DIRECT_UPLOAD_EXPIRY_SECONDS)
@@ -72,10 +82,16 @@ async def reserve_upload(
 
 async def get_upload_intents(intent_ids: list[UUID], namespace: str, repo: str, revision: str):
     """
-    Fetch only active requested intents, with a hard completion bound.
+        Fetch only active requested intents, with a hard completion bound.
+
+        Args:
+        intent_ids (list[UUID]): Intent ids used by this operation.
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        revision (str): Revision used by this operation.
 
     Returns:
-        The active intent rows, or an empty list when the bound is exceeded.
+            The active intent rows, or an empty list when the bound is exceeded.
     """
     if not intent_ids or len(intent_ids) > config.DIRECT_UPLOAD_MAX_INTENTS:
         return []
@@ -95,7 +111,12 @@ async def get_upload_intents(intent_ids: list[UUID], namespace: str, repo: str, 
 
 
 async def complete_upload_intents(intent_ids: list[UUID]) -> None:
-    """Mark validated intents complete."""
+    """
+    Mark validated intents complete.
+
+    Args:
+        intent_ids (list[UUID]): Intent ids used by this operation.
+    """
     if not intent_ids:
         return
     pool = await get_db_pool()
@@ -104,7 +125,18 @@ async def complete_upload_intents(intent_ids: list[UUID]) -> None:
 
 
 async def get_active_intent_by_checksum(namespace: str, repo: str, revision: str, checksum_sha256: str):
-    """Return an active LFS reservation for a content SHA-256."""
+    """
+    Return an active LFS reservation for a content SHA-256.
+
+    Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        revision (str): Revision used by this operation.
+        checksum_sha256 (str): Checksum sha256 used by this operation.
+
+    Returns:
+        dict | None: The active upload intent, if one exists.
+    """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         return await conn.fetchrow(

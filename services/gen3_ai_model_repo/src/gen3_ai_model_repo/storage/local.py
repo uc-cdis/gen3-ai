@@ -32,7 +32,18 @@ class LocalStorageProvider(StorageProvider):
         return path
 
     async def get_file_path(self, object_key: str) -> Path | None:
-        """Return a validated path for an authorized local-file response."""
+        """
+        Return a validated path for an authorized local-file response.
+
+        Args:
+            object_key (str): Object key used by this operation.
+
+        Returns:
+            dict: Object metadata including size and modification time.
+
+        Returns:
+            Path | None: Validated local path, if the object exists.
+        """
         return self._resolve_object_path(object_key)
 
     async def ensure_container(self):
@@ -40,7 +51,14 @@ class LocalStorageProvider(StorageProvider):
         self.root_directory.mkdir(parents=True, exist_ok=True)
 
     async def upload_stream(self, stream, object_key: str):
-        """Upload a data stream to the local storage root."""
+        """
+        Upload a data stream to the local storage root.
+
+        Args:
+            stream (Any): Stream used by this operation.
+            object_key (str): Object key used by this operation.
+
+        """
         destination = self._resolve_object_path(object_key)
         destination.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(_copy_stream, stream, destination)
@@ -50,7 +68,14 @@ class LocalStorageProvider(StorageProvider):
         object_key: str,
         local_path: str,
     ):
-        """Download a stored object to a local path."""
+        """
+        Download a stored object to a local path.
+
+        Args:
+            object_key (str): Object key used by this operation.
+
+            local_path (str): Local path used by this operation.
+        """
         source = self._resolve_object_path(object_key)
         await asyncio.to_thread(shutil.copyfile, source, local_path)
 
@@ -59,10 +84,13 @@ class LocalStorageProvider(StorageProvider):
         prefix: str,
     ) -> list[str]:
         """
-        List files stored under a prefix.
+                List files stored under a prefix.
+
+                Args:
+            prefix (str): Prefix used by this operation.
 
         Returns:
-            list[str]: List of object keys under the prefix.
+                    list[str]: List of object keys under the prefix.
         """
         base = self._resolve_object_path(prefix)
 
@@ -75,14 +103,27 @@ class LocalStorageProvider(StorageProvider):
         self,
         object_key: str,
     ) -> bool:
-        """Return whether an object exists in local storage."""
+        """
+        Return whether an object exists in local storage.
+
+        Args:
+            object_key (str): Object key used by this operation.
+
+        Returns:
+            bool: Whether the object exists.
+        """
         return self._resolve_object_path(object_key).exists()
 
     async def delete_file(
         self,
         object_key: str,
     ):
-        """Delete a stored object from local storage."""
+        """
+        Delete a stored object from local storage.
+
+        Args:
+            object_key (str): Object key used by this operation.
+        """
         target = self._resolve_object_path(object_key)
         if target.exists():
             target.unlink()
@@ -91,7 +132,12 @@ class LocalStorageProvider(StorageProvider):
         self,
         prefix: str,
     ):
-        """Delete all stored objects beneath a prefix."""
+        """
+        Delete all stored objects beneath a prefix.
+
+        Args:
+            prefix (str): Prefix used by this operation.
+        """
         base = self._resolve_object_path(prefix)
         if not base.exists():
             return
@@ -107,7 +153,13 @@ class LocalStorageProvider(StorageProvider):
         object_key: str,
         expiry_seconds: int = 3600,
     ) -> str:
-        """Local storage cannot generate URLs for filesystem objects."""
+        """
+        Local storage cannot generate URLs for filesystem objects.
+
+        Args:
+            object_key (str): Object key used by this operation.
+            expiry_seconds (int): Expiry seconds used by this operation.
+        """
         del object_key, expiry_seconds
         raise NotImplementedError("Signed URLs are not supported by local storage; use get_file_path")
 
@@ -118,10 +170,15 @@ class LocalStorageProvider(StorageProvider):
         checksum_sha256: str | None = None,
     ) -> str:
         """
-        Generate an upload URL for an object in local storage.
+                Generate an upload URL for an object in local storage.
+
+                Args:
+            object_key (str): Object key used by this operation.
+            expiry_seconds (int): Expiry seconds used by this operation.
+            checksum_sha256 (str | None): Checksum sha256 used by this operation.
 
         Raises:
-            NotImplementedError: Direct uploads are unavailable for local storage.
+                    NotImplementedError: Direct uploads are unavailable for local storage.
         """
         del object_key, expiry_seconds, checksum_sha256
         raise NotImplementedError("Direct upload URLs are not supported by local storage; use multipart upload")
@@ -130,7 +187,15 @@ class LocalStorageProvider(StorageProvider):
         self,
         object_key: str,
     ) -> dict:
-        """Return file metadata for an object in local storage."""
+        """
+        Return file metadata for an object in local storage.
+
+        Args:
+            object_key (str): Object key used by this operation.
+
+        Returns:
+            dict: Object metadata including size and modification time.
+        """
         path = self._resolve_object_path(object_key)
         stat = path.stat()
         return {

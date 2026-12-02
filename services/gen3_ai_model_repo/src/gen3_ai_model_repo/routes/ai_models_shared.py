@@ -5,16 +5,28 @@ from pydantic import BaseModel, Field
 
 from gen3_ai_model_repo.storage.keys import validate_key_component
 
+DEFAULT_SECURITY_FILE_STATUS = {
+    "status": "unscanned",
+    "jFrogScan": {"status": "unscanned"},
+    "protectAiScan": {"status": "unscanned"},
+    "avScan": {"status": "unscanned"},
+    "pickleImportScan": {"status": "unscanned"},
+    "virusTotalScan": {"status": "unscanned"},
+}
+
 
 def serialize_huggingface_siblings(files: list[dict]) -> list[dict[str, object]]:
     """
-    Serialize tracked files without mislabeling regular objects as LFS.
+        Serialize tracked files without mislabeling regular objects as LFS.
+
+        Args:
+        files (list[dict]): Files used by this operation.
 
     Returns:
-        list[dict[str, object]]: HF-compatible sibling objects.
+            list[dict[str, object]]: HF-compatible sibling objects.
 
-    Raises:
-        ValueError: If an explicitly marked LFS file lacks pointer metadata.
+        Raises:
+            ValueError: If an explicitly marked LFS file lacks pointer metadata.
     """
     siblings: list[dict[str, object]] = []
     for file_record in files:
@@ -38,10 +50,13 @@ def serialize_huggingface_siblings(files: list[dict]) -> list[dict[str, object]]
 
 async def validate_repository_path(request: Request) -> None:
     """
-    Reject repository path components that cannot be represented safely.
+        Reject repository path components that cannot be represented safely.
+
+        Args:
+        request (Request): Request used by this operation.
 
     Raises:
-        HTTPException: If a repository path component is invalid.
+            HTTPException: If a repository path component is invalid.
     """
     for name in ("namespace", "repo"):
         value = request.path_params.get(name)

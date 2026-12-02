@@ -21,3 +21,17 @@ class TestOpenApiDocs(OpenApiDocsContract):
             FastAPI: The gen3_ai_model_repo app.
         """
         return get_service_app()
+
+    def test_model_operations_have_one_models_tag(self) -> None:
+        """Every visible Model Repo operation is grouped under Models once."""
+        document = self.get_app().openapi()
+        model_operations = {
+            (path, method): operation
+            for path, item in document["paths"].items()
+            for method, operation in item.items()
+            if method in {"get", "head", "post", "put", "patch", "delete"}
+            and (path.startswith("/api/models/") or path == "/api/repos/create" or "/resolve/" in path)
+        }
+
+        assert model_operations
+        assert all(operation.get("tags") == ["Models"] for operation in model_operations.values())

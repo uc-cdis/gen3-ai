@@ -21,10 +21,17 @@ async def create_revision(
     etag: str | None = None,
 ) -> dict | None:
     """
-    Create or update a revision for a repository.
+        Create or update a revision for a repository.
+
+        Args:
+            namespace (str): Repository namespace.
+            model_name (str): Repository model name.
+            revision_name (str): Revision name, defaulting to ``main``.
+            revision_identifier (str | None): Optional commit identifier.
+            etag (str | None): Optional revision entity tag.
 
     Returns:
-        dict | None: The created/updated revision metadata, or None if repository doesn't exist.
+            dict | None: The created/updated revision metadata, or None if repository doesn't exist.
     """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
@@ -51,7 +58,17 @@ async def get_revision(
     model_name: str,
     revision_name: str,
 ) -> dict | None:
-    """Return the metadata for a specific revision, if present."""
+    """
+    Return the metadata for a specific revision, if present.
+
+    Args:
+        namespace (str): Namespace used by this operation.
+        model_name (str): Model name used by this operation.
+        revision_name (str): Revision name used by this operation.
+
+    Returns:
+        dict | None: The revision record, if one exists.
+    """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         stmt = await conn.prepare(
@@ -217,10 +234,15 @@ async def delete_revision(
     revision_name: str,
 ) -> bool:
     """
-    Delete a revision for a repository.
+        Delete a revision for a repository.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        model_name (str): Model name used by this operation.
+        revision_name (str): Revision name used by this operation.
 
     Returns:
-        bool: True if the revision was successfully deleted, False otherwise.
+            bool: True if the revision was successfully deleted, False otherwise.
     """
     pool = await get_db_pool()
     async with pool.acquire() as conn:

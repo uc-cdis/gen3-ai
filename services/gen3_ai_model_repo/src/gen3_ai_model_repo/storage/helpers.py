@@ -56,6 +56,3 @@ def get_storage_provider():
 
     _provider_cache = LocalStorageProvider(LOCAL_STORAGE_PATH)
     return _provider_cache
-
-
-__all__ = ["get_storage_provider", "reset_storage_provider"]

@@ -13,7 +13,7 @@ from common.metrics import get_metrics_client
 from common.telemetry import configure_tracing
 from gen3_ai_model_repo import config
 from gen3_ai_model_repo.config import logging
-from gen3_ai_model_repo.database.db import close_db, get_db_pool
+from gen3_ai_model_repo.database.db import DataAccessLayer, close_db, get_db_pool
 from gen3_ai_model_repo.database.repo_metadata import get_repository_metrics
 from gen3_ai_model_repo.metrics import AiModelRepoServiceMetrics
 from gen3_ai_model_repo.routes.router import route_aggregator
@@ -32,9 +32,12 @@ class UploadBodyTooLargeError(Exception):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Application lifespan context manager.
+        Application lifespan context manager.
 
-    Handles startup and shutdown of the application.
+        Handles startup and shutdown of the application.
+
+    Args:
+        app (FastAPI): App used by this operation.
     """
     logging.info("Starting up Gen3 AI Model Repository Service")
 
@@ -56,11 +59,7 @@ async def check_db_connection():
     try:
         logging.info("Startup database connection test initiating.")
 
-        pool = await get_db_pool()
-
-        async with pool.acquire() as conn:
-            stmt = await conn.prepare("SELECT 1;")
-            await stmt.fetchval()
+        await DataAccessLayer(await get_db_pool()).check_connection()
         logging.info("Startup database connection test PASSED.")
 
     except Exception as exc:
@@ -104,19 +103,26 @@ def get_app() -> FastAPI:
     @app.middleware("http")
     async def middleware_limit_multipart_upload(request: Request, call_next):
         """
-        Reject oversized multipart uploads before FastAPI parses form fields.
+                Reject oversized multipart uploads before FastAPI parses form fields.
+
+                Args:
+            request (Request): Request used by this operation.
+            call_next (Any): Call next used by this operation.
 
         Returns:
-            The downstream response, or HTTP 413 for an oversized request.
+                    The downstream response, or HTTP 413 for an oversized request.
         """
         is_upload = request.method == "POST" and request.url.path.endswith("/upload")
-        content_type = request.headers.get("content-type", "")
-        if not is_upload or not content_type.lower().startswith("multipart/form-data"):
+        is_commit = request.method == "POST" and "/commit/" in request.url.path
+        if not (is_upload or is_commit):
             return await call_next(request)
 
         # Multipart framing and field headers are bounded overhead; content
         # validation remains enforced by the endpoint after parsing.
-        wire_limit = config.MAX_UPLOAD_BYTES + 1024 * 1024
+        # Commit records are NDJSON and regular-file contents are base64.  The
+        # generous framing allowance is still bounded and covers that encoding
+        # overhead without making the receive wrapper an unbounded buffer.
+        wire_limit = config.MAX_UPLOAD_BYTES * 2 + 1024 * 1024 if is_commit else config.MAX_UPLOAD_BYTES + 1024 * 1024
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > wire_limit:
             return PlainTextResponse("Upload exceeds the maximum allowed size", status_code=413)
@@ -129,7 +135,7 @@ def get_app() -> FastAPI:
             message = await original_receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > wire_limit:
+                if received > wire_limit and not is_commit:
                     raise UploadBodyTooLargeError
             return message
 
@@ -141,6 +147,16 @@ def get_app() -> FastAPI:
 
     @app.middleware("http")
     async def middleware_record_api_metric(request: Request, call_next):
+        """
+        Record an API interaction metric after handling a request.
+
+        Args:
+            request (Request): Incoming HTTP request.
+            call_next (Callable): ASGI middleware callback for the next handler.
+
+        Returns:
+            Response: The downstream response.
+        """
         response = await call_next(request)
 
         if request.method not in {"GET", "HEAD"}:
@@ -176,7 +192,16 @@ def get_app() -> FastAPI:
 
     @app.exception_handler(UploadBodyTooLargeError)
     async def upload_body_too_large_handler(request: Request, exc: UploadBodyTooLargeError):
-        """Return a stable 413 response for chunked oversized uploads."""
+        """
+        Return a stable 413 response for chunked oversized uploads.
+
+        Args:
+            request (Request): Request used by this operation.
+            exc (UploadBodyTooLargeError): Exc used by this operation.
+
+        Returns:
+            PlainTextResponse: HTTP 413 response for an oversized body.
+        """
         del request, exc
         return PlainTextResponse("Upload exceeds the maximum allowed size", status_code=413)
 
@@ -187,6 +212,16 @@ def get_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
+        """
+        Convert an unhandled exception into a stable internal-error response.
+
+        Args:
+            request (Request): Request that caused the exception.
+            exc (Exception): Exception raised while handling the request.
+
+        Returns:
+            JSONResponse: HTTP 500 response hiding internal exception details.
+        """
         logging.exception(
             "Unhandled exception in model repository API",
             extra={"path": request.url.path, "method": request.method},
@@ -199,7 +234,12 @@ def get_app() -> FastAPI:
 
 
 async def update_metrics(app: FastAPI) -> None:
-    """Refresh repository gauges from the database after startup or mutations."""
+    """
+    Refresh repository gauges from the database after startup or mutations.
+
+    Args:
+        app (FastAPI): App used by this operation.
+    """
     metrics = getattr(app.state, "metrics", None)
     if not metrics or not metrics.metrics_client or not metrics.metrics_client.enabled:
         return

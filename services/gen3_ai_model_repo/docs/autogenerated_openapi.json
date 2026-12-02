@@ -269,6 +269,9 @@
     },
     "/api/models/{namespace}/{repo}/revision/{revision}": {
       "get": {
+        "tags": [
+          "Models"
+        ],
         "summary": "Get Model Revision",
         "description": "Retrieve metadata for a repository revision.",
         "operationId": "get_model_revision_api_models__namespace___repo__revision__revision__get",
@@ -465,6 +468,9 @@
     },
     "/{namespace}/{repo}/resolve/{rev}/{path}": {
       "head": {
+        "tags": [
+          "Models"
+        ],
         "summary": "Head File",
         "description": "Retrieve file metadata without downloading file content.",
         "operationId": "head_file__namespace___repo__resolve__rev___path__head",
@@ -534,6 +540,9 @@
         }
       },
       "get": {
+        "tags": [
+          "Models"
+        ],
         "summary": "Get File",
         "description": "Download a model file from a repository revision.",
         "operationId": "get_file__namespace___repo__resolve__rev___path__get",

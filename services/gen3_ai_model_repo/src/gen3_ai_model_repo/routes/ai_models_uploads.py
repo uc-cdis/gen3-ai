@@ -12,7 +12,14 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from gen3_ai_model_repo import config
 from gen3_ai_model_repo.auth import AuthorizedRouter, verify_authorization
 from gen3_ai_model_repo.config import logging
-from gen3_ai_model_repo.database.db import get_db_pool
+from gen3_ai_model_repo.database.db import (
+    create_model_and_initial_revision as _create_model_and_initial_revision,
+)
+from gen3_ai_model_repo.database.db import (
+    get_db_pool,
+    get_lfs_upload_intent,
+    get_model_repo_dal,
+)
 from gen3_ai_model_repo.database.file_tracking import storage_key_is_referenced
 from gen3_ai_model_repo.database.repo_metadata import model_exists as db_model_exists
 from gen3_ai_model_repo.database.revisions import create_revision
@@ -33,11 +40,12 @@ from gen3_ai_model_repo.storage.helpers import get_storage_provider
 from gen3_ai_model_repo.storage.keys import build_object_key, validate_key_component
 
 ai_models_uploads_router = AuthorizedRouter(
-    dependencies=[Depends(verify_authorization), Depends(validate_repository_path)]
+    dependencies=[Depends(verify_authorization), Depends(validate_repository_path)],
+    tags=["Models"],
 )
 # The capability in the URL is the authorization for the PUT itself.  The HF
 # basic uploader does not forward action headers or bearer headers on this PUT.
-lfs_proxy_router = APIRouter()
+lfs_proxy_router = APIRouter(tags=["Models"])
 
 
 def _build_object_key(namespace: str, repo: str, revision_name: str, filename: str) -> str:
@@ -90,61 +98,6 @@ async def _hash_upload_file(upload: UploadFile) -> tuple[str, str, int]:
 
     await upload.seek(0)
     return sha256.hexdigest(), md5.hexdigest(), total_size
-
-
-async def _create_model_and_initial_revision(
-    conn,
-    namespace: str,
-    repo: str,
-    revision_name: str,
-) -> tuple[int, int]:
-    """
-    Create repository and placeholder revision records.
-
-    Returns:
-        tuple[int, int]: Model ID and revision ID.
-
-    Raises:
-        HTTPException: If the repository already exists.
-    """
-    exists_stmt = await conn.prepare("SELECT 1 FROM models WHERE namespace=$1 AND model_name=$2")
-    exists = await exists_stmt.fetchval(namespace, repo)
-    if exists:
-        raise HTTPException(status_code=409, detail=f"Repository {namespace}/{repo} already exists")
-
-    insert_repo_stmt = await conn.prepare(
-        "INSERT INTO models (namespace, model_name, description, tags, current_revision) VALUES ($1,$2,$3,$4,$5)"
-    )
-    await insert_repo_stmt.fetch(namespace, repo, None, [], revision_name)
-
-    model_id_stmt = await conn.prepare("SELECT id FROM models WHERE namespace=$1 AND model_name=$2")
-    model_id = await model_id_stmt.fetchval(namespace, repo)
-
-    initial_revision_hash = hashlib.sha256(f"{namespace}/{repo}:{revision_name}".encode()).hexdigest()
-    insert_revision_stmt = await conn.prepare(
-        "INSERT INTO model_revisions (model_id, revision_name, revision_identifier, etag) VALUES ($1,$2,$3,$4)"
-    )
-    await insert_revision_stmt.fetch(model_id, revision_name, initial_revision_hash, initial_revision_hash[:32])
-
-    revision_id_stmt = await conn.prepare("SELECT id FROM model_revisions WHERE model_id=$1 AND revision_name=$2")
-    revision_id = await revision_id_stmt.fetchval(model_id, revision_name)
-
-    return model_id, revision_id
-
-
-async def _prepare_file_insert_stmt(conn):
-    """
-    Build and prepare the INSERT statement for model files.
-
-    Returns:
-        asyncpg.connection.PreparedStatement: The prepared SQL statement for file insertion.
-    """
-    return await conn.prepare(
-        """
-        INSERT INTO model_files (revision_id, file_path, file_size, content_sha, content_etag, s3_key, file_type)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        """
-    )
 
 
 async def _process_uploaded_files(
@@ -213,17 +166,21 @@ async def _cleanup_uploaded_objects(provider, uploaded_objects: list[str]) -> No
         "other LFS transfers are not provided."
     ),
     response_description="LFS transfer selection and per-object upload/verify actions.",
-    tags=["Models"],
 )
 async def lfs_batch(namespace: str, repo: str, request: Request) -> dict:
     """
-    Reserve LFS objects and return basic-transfer upload instructions.
+        Reserve LFS objects and return basic-transfer upload instructions.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        request (Request): Request used by this operation.
 
     Returns:
-        dict: The negotiated transfer and object actions.
+            dict: The negotiated transfer and object actions.
 
-    Raises:
-        HTTPException: If the request or object reservation is invalid.
+        Raises:
+            HTTPException: If the request or object reservation is invalid.
     """
     _validate_request_components(namespace, repo, "main")
     payload = await request.json()
@@ -303,25 +260,28 @@ async def _receive_lfs_object(request: Request, expected_size: int, expected_oid
     "/api/models/{namespace}/{repo}/lfs/upload/{intent_id}",
     include_in_schema=False,
 )
-async def lfs_upload_object(namespace: str, repo: str, intent_id: UUID, request: Request) -> dict[str, str]:
+async def lfs_upload_object(
+    namespace: str,
+    repo: str,
+    intent_id: UUID,
+    request: Request,
+) -> dict[str, str]:
     """
-    Receive a locally routed LFS basic transfer.
+        Receive a locally routed LFS basic transfer.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        intent_id (UUID): Intent id used by this operation.
+        request (Request): Request used by this operation.
 
     Returns:
-        dict[str, str]: Upload status.
+            dict[str, str]: Upload status.
 
-    Raises:
-        HTTPException: If the intent is missing or the object is invalid.
+        Raises:
+            HTTPException: If the intent is missing or the object is invalid.
     """
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        intent = await conn.fetchrow(
-            """SELECT object_key, reserved_bytes, checksum_sha256 FROM model_upload_intents
-               WHERE id=$1 AND namespace=$2 AND repo=$3 AND completed_at IS NULL AND expires_at > NOW()""",
-            intent_id,
-            namespace,
-            repo,
-        )
+    intent = await get_lfs_upload_intent(intent_id, namespace, repo, get_db_pool)
     if not intent:
         raise HTTPException(status_code=404, detail="LFS upload intent not found")
     temporary = await _receive_lfs_object(request, int(intent["reserved_bytes"]), intent["checksum_sha256"])
@@ -346,13 +306,19 @@ async def lfs_upload_object(namespace: str, repo: str, intent_id: UUID, request:
 )
 async def lfs_verify_object(namespace: str, repo: str, oid: str, revision: str) -> dict[str, str]:
     """
-    Verify that a negotiated LFS object exists with the reserved size.
+        Verify that a negotiated LFS object exists with the reserved size.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        oid (str): Oid used by this operation.
+        revision (str): Revision used by this operation.
 
     Returns:
-        dict[str, str]: An empty successful verification response.
+            dict[str, str]: An empty successful verification response.
 
-    Raises:
-        HTTPException: If the intent or stored object is invalid.
+        Raises:
+            HTTPException: If the intent or stored object is invalid.
     """
     intent = await get_active_intent_by_checksum(namespace, repo, revision, oid)
     if not intent:
@@ -368,7 +334,6 @@ async def lfs_verify_object(namespace: str, repo: str, oid: str, revision: str) 
     response_model=MultipartUploadResponse,
     summary="Upload model files",
     description="Upload one or more files to create or update a model repository revision. Files are stored and tracked with their content hashes.",
-    tags=["Models"],
 )
 async def upload_model(
     request: Request,
@@ -378,13 +343,20 @@ async def upload_model(
     files: list[UploadFile] = File(...),
 ) -> MultipartUploadResponse:
     """
-    Upload one or more files and create a repository revision.
+        Upload one or more files and create a repository revision.
+
+        Args:
+        request (Request): Request used by this operation.
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        revision_name (str): Revision name used by this operation.
+        files (list[UploadFile]): Files used by this operation.
 
     Returns:
-        MultipartUploadResponse: Response containing upload status and file details.
+            MultipartUploadResponse: Response containing upload status and file details.
 
-    Raises:
-        HTTPException: If no files are provided or upload fails.
+        Raises:
+            HTTPException: If no files are provided or upload fails.
     """
 
     if not files:
@@ -419,32 +391,12 @@ async def upload_model(
             attempt_id,
         )
 
-        pool = await get_db_pool()
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                model_id, revision_id = await _create_model_and_initial_revision(conn, namespace, repo, revision_name)
-                file_insert_stmt = await _prepare_file_insert_stmt(conn)
-                for filename, object_key, file_sha, etag, stored_size, content_type in uploaded_file_records:
-                    await file_insert_stmt.fetch(
-                        revision_id,
-                        filename,
-                        stored_size,
-                        file_sha,
-                        etag,
-                        object_key,
-                        content_type,
-                    )
-
-                revision_hasher = hashlib.sha256()
-                for filename, _, sha, etag, _, _ in sorted(uploaded_file_records):
-                    revision_hasher.update(f"{filename}:{sha}:{etag}".encode())
-                revision_hash = revision_hasher.hexdigest()
-                update_revision_stmt = await conn.prepare(
-                    "UPDATE model_revisions SET revision_identifier=$1, etag=$2 WHERE id=$3"
-                )
-                await update_revision_stmt.fetch(revision_hash, revision_hash[:32], revision_id)
-                update_repo_stmt = await conn.prepare("UPDATE models SET current_revision=$1 WHERE id=$2")
-                await update_repo_stmt.fetch(revision_name, model_id)
+        await (await get_model_repo_dal(get_db_pool)).create_multipart_revision(
+            namespace, repo, revision_name, uploaded_file_records, _create_model_and_initial_revision
+        )
+    except ValueError as exc:
+        await _cleanup_uploaded_objects(provider, uploaded_objects)
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except HTTPException:
         await _cleanup_uploaded_objects(provider, uploaded_objects)
         raise
@@ -470,7 +422,6 @@ async def upload_model(
     response_model=RevisionModel,
     summary="Create revision",
     description="Create a new revision for an existing repository with an optional revision identifier and ETag.",
-    tags=["Models"],
 )
 async def create_model_revision(
     namespace: str,
@@ -478,13 +429,18 @@ async def create_model_revision(
     request: RevisionCreateRequest,
 ) -> RevisionModel:
     """
-    Create a revision for an existing repository.
+        Create a revision for an existing repository.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        request (RevisionCreateRequest): Request used by this operation.
 
     Returns:
-        RevisionModel: The created revision model.
+            RevisionModel: The created revision model.
 
-    Raises:
-        HTTPException: If the repository is not found.
+        Raises:
+            HTTPException: If the repository is not found.
     """
 
     _validate_request_components(namespace, repo, request.revision_name)
@@ -499,17 +455,21 @@ async def create_model_revision(
     response_model=UploadUrlResponse,
     summary="Generate upload URL",
     description="Generate a presigned URL for uploading a file directly to object storage for a specific repository revision.",
-    tags=["Models"],
 )
 async def generate_upload_url(namespace: str, repo: str, request: UploadUrlRequest) -> UploadUrlResponse:
     """
-    Generate a storage upload URL for a file in a revision.
+        Generate a storage upload URL for a file in a revision.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        request (UploadUrlRequest): Request used by this operation.
 
     Returns:
-        UploadUrlResponse: Response containing the upload URL and object key.
+            UploadUrlResponse: Response containing the upload URL and object key.
 
-    Raises:
-        HTTPException: If local storage does not support direct upload URLs.
+        Raises:
+            HTTPException: If local storage does not support direct upload URLs.
     """
 
     try:
@@ -559,7 +519,6 @@ async def generate_upload_url(namespace: str, repo: str, request: UploadUrlReque
     response_model=RevisionModel,
     summary="Complete file upload",
     description="Finalize an upload by creating or updating a revision and tracking records for all uploaded files in object storage.",
-    tags=["Models"],
 )
 async def complete_upload(
     namespace: str,
@@ -567,13 +526,18 @@ async def complete_upload(
     request: DirectUploadCompleteRequest,
 ) -> RevisionModel:
     """
-    Finalize an upload by creating/updating revision and file tracking records.
+        Finalize an upload by creating/updating revision and file tracking records.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        request (DirectUploadCompleteRequest): Request used by this operation.
 
     Returns:
-        RevisionModel: The created or updated revision model.
+            RevisionModel: The created or updated revision model.
 
-    Raises:
-        HTTPException: If no uploaded files are found or creation fails.
+        Raises:
+            HTTPException: If no uploaded files are found or creation fails.
     """
 
     _validate_request_components(namespace, repo, request.revision_name)
@@ -612,57 +576,15 @@ async def complete_upload(
                 digest.update(f"{file_path}:{checksum}".encode())
             derived_revision_identifier = digest.hexdigest()
 
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            locked = await conn.fetch(
-                """SELECT id, file_name, object_key, checksum_sha256, reserved_bytes FROM model_upload_intents
-                   WHERE id=ANY($1::uuid[]) AND completed_at IS NULL AND expires_at > NOW()
-                   FOR UPDATE""",
-                intent_ids,
-            )
-            metadata_by_key = {item[1]: item[2] for item in file_records}
-            if len(locked) != len(intent_ids) or any(
-                row["checksum_sha256"]
-                != (metadata_by_key.get(row["object_key"], {}).get("checksum_sha256") or "").lower()
-                or int(metadata_by_key.get(row["object_key"], {}).get("size") or 0) > int(row["reserved_bytes"])
-                for row in locked
-            ):
-                raise HTTPException(
-                    status_code=409,
-                    detail="Upload intents changed or stored objects exceed their reservations",
-                )
-            model_row = await conn.fetchrow(
-                "SELECT id FROM models WHERE namespace=$1 AND model_name=$2 FOR UPDATE", namespace, repo
-            )
-            if not model_row:
-                raise HTTPException(status_code=404, detail="Repository not found")
-            revision = await conn.fetchrow(
-                """INSERT INTO model_revisions (model_id, revision_name, revision_identifier, etag)
-                   VALUES ($1,$2,$3,$4)
-                   ON CONFLICT (model_id, revision_name) DO UPDATE SET revision_identifier=EXCLUDED.revision_identifier, etag=EXCLUDED.etag
-                   RETURNING id, revision_name, revision_identifier, etag""",
-                model_row["id"],
-                request.revision_name,
-                derived_revision_identifier,
-                request.etag or (derived_revision_identifier[:32] if derived_revision_identifier else None),
-            )
-            for file_path, object_key, metadata in file_records:
-                await conn.execute(
-                    """INSERT INTO model_files (revision_id,file_path,file_size,content_sha,content_etag,s3_key)
-                       VALUES ($1,$2,$3,$4,$5,$6)
-                       ON CONFLICT (revision_id,file_path) DO UPDATE SET file_size=EXCLUDED.file_size,
-                       content_sha=EXCLUDED.content_sha, content_etag=EXCLUDED.content_etag, s3_key=EXCLUDED.s3_key""",
-                    revision["id"],
-                    file_path,
-                    int(metadata["size"]),
-                    metadata["checksum_sha256"],
-                    metadata.get("etag"),
-                    object_key,
-                )
-            await conn.execute(
-                "UPDATE model_upload_intents SET completed_at=NOW() WHERE id=ANY($1::uuid[])", intent_ids
-            )
+    revision = await (await get_model_repo_dal(get_db_pool)).complete_direct_upload(
+        namespace,
+        repo,
+        request.revision_name,
+        intent_ids,
+        file_records,
+        derived_revision_identifier,
+        request.etag or (derived_revision_identifier[:32] if derived_revision_identifier else None),
+    )
     return RevisionModel(
         id=str(revision["id"]),
         revision=revision["revision_name"],
@@ -681,21 +603,26 @@ async def complete_upload(
         "corresponding upload and commit operations. Xet is not supported."
     ),
     response_description="Per-file upload modes and ignore decisions.",
-    tags=["Models"],
 )
 async def preupload_huggingface_files(namespace: str, repo: str, revision: str, request: Request) -> dict:
     """
-    Select regular upload mode for Hugging Face commit operations.
+        Select regular upload mode for Hugging Face commit operations.
 
-    The regular commit path keeps the service's atomic database completion
-    guarantees. LFS is not advertised here until a storage-backed LFS batch
-    implementation is available.
+        The regular commit path keeps the service's atomic database completion
+        guarantees. LFS is not advertised here until a storage-backed LFS batch
+        implementation is available.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        revision (str): Revision used by this operation.
+        request (Request): Request used by this operation.
 
     Returns:
-        dict: Upload modes for each requested file.
+            dict: Upload modes for each requested file.
 
-    Raises:
-        HTTPException: If the revision or request payload is invalid.
+        Raises:
+            HTTPException: If the revision or request payload is invalid.
     """
     _validate_request_components(namespace, repo, revision)
     payload = await request.json()
@@ -742,20 +669,37 @@ async def preupload_huggingface_files(namespace: str, repo: str, revision: str, 
         "apply. Xet commit operations are not supported."
     ),
     response_description="The committed revision identifier and commit URL.",
-    tags=["Models"],
 )
 async def commit_huggingface_files(namespace: str, repo: str, revision: str, request: Request) -> dict[str, str | None]:
     """
-    Apply regular-file Hugging Face commit operations atomically.
+        Apply regular-file Hugging Face commit operations atomically.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        revision (str): Revision used by this operation.
+        request (Request): Request used by this operation.
 
     Returns:
-        dict[str, str | None]: Commit metadata expected by the Hub client.
+            dict[str, str | None]: Commit metadata expected by the Hub client.
 
-    Raises:
-        HTTPException: If the commit is invalid or uses unsupported LFS operations.
+        Raises:
+            HTTPException: If the commit is invalid or uses unsupported LFS operations.
     """
     _validate_request_components(namespace, repo, revision)
-    raw_lines = (await request.body()).splitlines()
+    raw_lines: list[bytes] = []
+    pending = b""
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > config.MAX_UPLOAD_BYTES * 2 + 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Commit request body exceeds the maximum allowed size")
+        pending += chunk
+        lines = pending.split(b"\n")
+        pending = lines.pop()
+        raw_lines.extend(lines)
+    if pending.strip():
+        raw_lines.append(pending)
     try:
         records = [json.loads(line) for line in raw_lines if line.strip()]
     except json.JSONDecodeError as exc:
@@ -816,77 +760,15 @@ async def commit_huggingface_files(namespace: str, repo: str, revision: str, req
         lfs_intent_ids.append(intent["id"])
 
     old_keys: list[str] = []
-    pool = await get_db_pool()
     try:
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                model_row = await conn.fetchrow(
-                    "SELECT id FROM models WHERE namespace=$1 AND model_name=$2 FOR UPDATE", namespace, repo
-                )
-                if not model_row:
-                    raise HTTPException(status_code=404, detail="Repository not found")
-                revision_row = await conn.fetchrow(
-                    "SELECT id FROM model_revisions WHERE model_id=$1 AND revision_name=$2 FOR UPDATE",
-                    model_row["id"],
-                    revision,
-                )
-                if not revision_row:
-                    revision_row = await conn.fetchrow(
-                        """INSERT INTO model_revisions (model_id, revision_name, revision_identifier, etag)
-                           VALUES ($1,$2,$3,$4) RETURNING id""",
-                        model_row["id"],
-                        revision,
-                        hashlib.sha256(b"").hexdigest(),
-                        None,
-                    )
-                for path, _, _, _ in staged:
-                    old = await conn.fetchval(
-                        "SELECT s3_key FROM model_files WHERE revision_id=$1 AND file_path=$2",
-                        revision_row["id"],
-                        path,
-                    )
-                    if old:
-                        old_keys.append(old)
-                    staged_item = next(item for item in staged if item[0] == path)
-                    await conn.execute(
-                        """INSERT INTO model_files (revision_id,file_path,file_size,content_sha,s3_key)
-                           VALUES ($1,$2,$3,$4,$5)
-                           ON CONFLICT (revision_id,file_path) DO UPDATE SET file_size=EXCLUDED.file_size,
-                           content_sha=EXCLUDED.content_sha,s3_key=EXCLUDED.s3_key,updated_at=NOW()""",
-                        revision_row["id"],
-                        path,
-                        staged_sizes[path],
-                        staged_item[3],
-                        staged_item[1],
-                    )
-                for path, is_folder in deletes:
-                    pattern = path.rstrip("/") + "/%" if is_folder else None
-                    rows = await conn.fetch(
-                        "SELECT s3_key FROM model_files WHERE revision_id=$1 AND (file_path=$2 OR ($3::text IS NOT NULL AND file_path LIKE $3))",
-                        revision_row["id"],
-                        path,
-                        pattern,
-                    )
-                    old_keys.extend(row["s3_key"] for row in rows)
-                    await conn.execute(
-                        "DELETE FROM model_files WHERE revision_id=$1 AND (file_path=$2 OR ($3::text IS NOT NULL AND file_path LIKE $3))",
-                        revision_row["id"],
-                        path,
-                        pattern,
-                    )
-                commit_oid = hashlib.sha256(
-                    b"".join(f"{path}:{sha}".encode() for path, _, _, sha in sorted(staged))
-                ).hexdigest()
-                await conn.execute(
-                    "UPDATE model_revisions SET revision_identifier=$1, updated_at=NOW() WHERE id=$2",
-                    commit_oid,
-                    revision_row["id"],
-                )
-                if lfs_intent_ids:
-                    await conn.execute(
-                        "UPDATE model_upload_intents SET completed_at=NOW() WHERE id=ANY($1::uuid[])",
-                        lfs_intent_ids,
-                    )
+        commit_oid, old_keys = await (await get_model_repo_dal(get_db_pool)).commit_huggingface_revision(
+            namespace,
+            repo,
+            revision,
+            [(path, object_key, staged_sizes[path], sha) for path, object_key, _, sha in staged],
+            deletes,
+            lfs_intent_ids,
+        )
     except Exception:
         for _, object_key, _, _ in staged:
             await provider.delete_file(object_key)

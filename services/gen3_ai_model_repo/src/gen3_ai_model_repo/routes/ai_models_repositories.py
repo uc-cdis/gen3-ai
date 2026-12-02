@@ -1,12 +1,13 @@
 """Repository routes for the Gen3 AI model repo service."""
 
+from copy import deepcopy
+
 from fastapi import Depends, HTTPException, Query, Request
 from starlette import status
 
 from gen3_ai_model_repo import config
 from gen3_ai_model_repo.auth import AuthorizedRouter, get_allowed_repository_paths, verify_authorization
 from gen3_ai_model_repo.config import logging
-from gen3_ai_model_repo.constants import DEFAULT_SECURITY_FILE_STATUS
 from gen3_ai_model_repo.database.file_tracking import (
     get_storage_keys_for_repository,
     list_files_in_revision,
@@ -34,6 +35,7 @@ from gen3_ai_model_repo.models.schemas import (
     TreeEntryModel,
 )
 from gen3_ai_model_repo.routes.ai_models_shared import (
+    DEFAULT_SECURITY_FILE_STATUS,
     HuggingFaceCreateRepositoryRequest,
     HuggingFaceDeleteRepositoryRequest,
     RepositoryCreateRequest,
@@ -45,7 +47,8 @@ from gen3_ai_model_repo.storage.helpers import get_storage_provider
 from gen3_ai_model_repo.storage.keys import validate_key_component
 
 ai_models_repositories_router = AuthorizedRouter(
-    dependencies=[Depends(verify_authorization), Depends(validate_repository_path)]
+    dependencies=[Depends(verify_authorization), Depends(validate_repository_path)],
+    tags=["Models"],
 )
 REPOSITORY_NOT_FOUND_DETAIL = "Repository not found"
 
@@ -54,19 +57,22 @@ REPOSITORY_NOT_FOUND_DETAIL = "Repository not found"
     "/api/repos/create",
     summary="Create a repository using the Hugging Face Hub protocol",
     description="Create repository metadata for Hugging Face clients.",
-    tags=["Models"],
 )
 async def create_huggingface_repository(
     http_request: Request, request: HuggingFaceCreateRepositoryRequest
 ) -> dict[str, str]:
     """
-    Create repository metadata from a Hugging Face Hub request.
+        Create repository metadata from a Hugging Face Hub request.
+
+        Args:
+        http_request (Request): Http request used by this operation.
+        request (HuggingFaceCreateRepositoryRequest): Request used by this operation.
 
     Returns:
-        dict[str, str]: The repository identifier and URL expected by the Hub client.
+            dict[str, str]: The repository identifier and URL expected by the Hub client.
 
-    Raises:
-        HTTPException: If the repository type or identifier is unsupported.
+        Raises:
+            HTTPException: If the repository type or identifier is unsupported.
     """
     if request.repo_type not in (None, "model"):
         raise HTTPException(status_code=422, detail="Only model repositories are supported")
@@ -80,6 +86,17 @@ async def create_huggingface_repository(
         validate_key_component(repo, "repo")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # The router dependency can only authorize path parameters.  This Hub
+    # endpoint names its target in JSON, so authorize the resolved resource
+    # before checking or mutating repository state.
+    from common.auth import authorize_request
+
+    await authorize_request(
+        authz_resources=[f"/ai_model_repo/{namespace}/{repo}"],
+        authz_service_name=config.AUTHZ_SERVICE_NAME,
+        authz_access_method="create",
+        request=http_request,
+    )
     if not await db_model_exists(namespace, repo):
         await create_model_with_initial_revision(namespace, repo)
     return {"url": f"{str(http_request.base_url).rstrip('/')}/{repo_id}", "repo_id": repo_id}
@@ -95,19 +112,22 @@ async def create_huggingface_repository(
         "supported; other repository types and unauthorized requests are rejected."
     ),
     response_description="Confirmation containing the deleted repository identifier.",
-    tags=["Models"],
 )
 async def delete_huggingface_repository(
     request: Request, payload: HuggingFaceDeleteRepositoryRequest
 ) -> DeleteModelResponse:
     """
-    Delete the repository named in the Hub JSON body with DELETE authorization.
+        Delete the repository named in the Hub JSON body with DELETE authorization.
+
+        Args:
+        request (Request): Request used by this operation.
+        payload (HuggingFaceDeleteRepositoryRequest): Payload used by this operation.
 
     Returns:
-        DeleteModelResponse: Deletion status and repository identifier.
+            DeleteModelResponse: Deletion status and repository identifier.
 
-    Raises:
-        HTTPException: If the repository payload is invalid or unauthorized.
+        Raises:
+            HTTPException: If the repository payload is invalid or unauthorized.
     """
     if payload.repo_type not in (None, "model"):
         raise HTTPException(status_code=422, detail="Only model repositories are supported")
@@ -140,7 +160,6 @@ async def delete_huggingface_repository(
     responses={
         status.HTTP_200_OK: {"description": "Successfully retrieved repository list"},
     },
-    tags=["Models"],
 )
 async def list_models_route(
     request: Request,
@@ -151,13 +170,21 @@ async def list_models_route(
     page_size: int = Query(config.DEFAULT_PAGE_SIZE, ge=1, le=config.MAX_PAGE_SIZE),
 ) -> PaginatedRepositoryResponse:
     """
-    Retrieve all available model repositories.
+        Retrieve all available model repositories.
+
+        Args:
+        request (Request): Request used by this operation.
+        namespace (str | None): Namespace used by this operation.
+        tags (list[str] | None): Tags used by this operation.
+        search (str | None): Search used by this operation.
+        page (int): Page used by this operation.
+        page_size (int): Page size used by this operation.
 
     Returns:
-        PaginatedRepositoryResponse: A page of available model repositories.
+            PaginatedRepositoryResponse: A page of available model repositories.
 
-    Raises:
-        HTTPException: If authorization cannot be evaluated.
+        Raises:
+            HTTPException: If authorization cannot be evaluated.
     """
     allowed_paths = await get_allowed_repository_paths(request)
     repos = await list_models(
@@ -191,17 +218,20 @@ async def list_models_route(
     response_model=RepositoryInfoModel,
     summary="Get repository information",
     description="Retrieve detailed information about a model repository including its metadata and main revision files.",
-    tags=["Models"],
 )
 async def get_repository(namespace: str, repo: str) -> RepositoryInfoModel:
     """
-    Retrieve repository information, main revision metadata, and tracked files.
+        Retrieve repository information, main revision metadata, and tracked files.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
 
     Returns:
-        RepositoryInfoModel: Comprehensive information about the repository.
+            RepositoryInfoModel: Comprehensive information about the repository.
 
-    Raises:
-        HTTPException: If the repository is not found.
+        Raises:
+            HTTPException: If the repository is not found.
     """
 
     metadata = await get_model_metadata(namespace, repo)
@@ -222,7 +252,7 @@ async def get_repository(namespace: str, repo: str) -> RepositoryInfoModel:
         files=[TreeEntryModel(type=f["type"], oid=f["oid"], size=f["size"], path=f["path"]) for f in files_from_db],
         siblings=siblings,
         metadata=metadata,
-        security_status=DEFAULT_SECURITY_FILE_STATUS,
+        security_status=deepcopy(DEFAULT_SECURITY_FILE_STATUS),
     )
 
 
@@ -231,7 +261,6 @@ async def get_repository(namespace: str, repo: str) -> RepositoryInfoModel:
     response_model=RepositoryMetadataModel,
     summary="Create a new model repository",
     description="Create metadata for a new model repository with optional description and tags.",
-    tags=["Models"],
 )
 async def create_repository(
     namespace: str,
@@ -239,13 +268,18 @@ async def create_repository(
     request: RepositoryCreateRequest,
 ) -> RepositoryMetadataModel:
     """
-    Create repository metadata for a new repository.
+        Create repository metadata for a new repository.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        request (RepositoryCreateRequest): Request used by this operation.
 
     Returns:
-        RepositoryMetadataModel: The created repository metadata.
+            RepositoryMetadataModel: The created repository metadata.
 
-    Raises:
-        HTTPException: If the repository already exists or creation fails.
+        Raises:
+            HTTPException: If the repository already exists or creation fails.
     """
 
     if await db_model_exists(namespace, repo):
@@ -264,7 +298,6 @@ async def create_repository(
     response_model=RepositoryMetadataModel,
     summary="Update repository metadata",
     description="Update mutable metadata fields such as description and tags for a model repository.",
-    tags=["Models"],
 )
 async def update_repository(
     namespace: str,
@@ -272,13 +305,18 @@ async def update_repository(
     request: RepositoryUpdateRequest,
 ) -> RepositoryMetadataModel:
     """
-    Update mutable metadata fields for a repository.
+        Update mutable metadata fields for a repository.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        request (RepositoryUpdateRequest): Request used by this operation.
 
     Returns:
-        RepositoryMetadataModel: The updated repository metadata.
+            RepositoryMetadataModel: The updated repository metadata.
 
-    Raises:
-        HTTPException: If the repository is not found.
+        Raises:
+            HTTPException: If the repository is not found.
     """
 
     if not await db_model_exists(namespace, repo):
@@ -306,17 +344,20 @@ async def update_repository(
         status.HTTP_403_FORBIDDEN: {"description": "User does not have access"},
         status.HTTP_404_NOT_FOUND: {"description": "Repository not found"},
     },
-    tags=["Models"],
 )
 async def delete_model(namespace: str, repo: str) -> DeleteModelResponse:
     """
-    Delete a model repository.
+        Delete a model repository.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
 
     Returns:
-        DeleteModelResponse: Response indicating successful deletion.
+            DeleteModelResponse: Response indicating successful deletion.
 
-    Raises:
-        HTTPException: If the repository is not found or deletion fails.
+        Raises:
+            HTTPException: If the repository is not found or deletion fails.
     """
     repo_exists_check = await db_model_exists(namespace, repo)
     if not repo_exists_check:
@@ -365,17 +406,20 @@ async def delete_model(namespace: str, repo: str) -> DeleteModelResponse:
         status.HTTP_403_FORBIDDEN: {"description": "User does not have access"},
         status.HTTP_404_NOT_FOUND: {"description": "Repository not found"},
     },
-    tags=["Models"],
 )
 async def list_model_revisions(namespace: str, repo: str) -> RevisionListResponseModel:
     """
-    List all revisions of a model repository.
+        List all revisions of a model repository.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
 
     Returns:
-        RevisionListResponseModel: A list of all revisions for the repository.
+            RevisionListResponseModel: A list of all revisions for the repository.
 
-    Raises:
-        HTTPException: If the repository is not found.
+        Raises:
+            HTTPException: If the repository is not found.
     """
 
     repo_exists_check = await db_model_exists(namespace, repo)
@@ -408,17 +452,20 @@ async def list_model_revisions(namespace: str, repo: str) -> RevisionListRespons
         status.HTTP_200_OK: {"description": "Successfully retrieved model information"},
         status.HTTP_404_NOT_FOUND: {"description": "Repository or metadata not found"},
     },
-    tags=["Models"],
 )
 async def get_model_info(namespace: str, repo: str) -> RepositoryInfoModel:
     """
-    Get comprehensive information about a model repository.
+        Get comprehensive information about a model repository.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
 
     Returns:
-        RepositoryInfoModel: Detailed information about the repository.
+            RepositoryInfoModel: Detailed information about the repository.
 
-    Raises:
-        HTTPException: If the repository or metadata is not found.
+        Raises:
+            HTTPException: If the repository or metadata is not found.
     """
     # Keep the legacy `/info` alias behavior identical to the canonical
     # repository metadata endpoint used by Hugging Face clients.

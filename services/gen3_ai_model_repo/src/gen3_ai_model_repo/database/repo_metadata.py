@@ -13,7 +13,13 @@ from gen3_ai_model_repo.models.schemas import RepositoryMetadataModel
 
 
 async def create_model_with_initial_revision(namespace: str, model_name: str) -> None:
-    """Create a repository and its empty ``main`` revision atomically."""
+    """
+    Create a repository and its empty ``main`` revision atomically.
+
+    Args:
+        namespace (str): Namespace used by this operation.
+        model_name (str): Model name used by this operation.
+    """
     pool = await get_db_pool()
     revision_sha = hashlib.sha256(f"{namespace}/{model_name}:main".encode()).hexdigest()
     async with pool.acquire() as conn:
@@ -222,13 +228,22 @@ async def list_models(
     permitted_resource_paths: list[str] | None = None,
 ) -> list[RepositoryMetadataModel]:
     """
-    List repositories, optionally filtered by namespace, tags, or free-text search.
+        List repositories, optionally filtered by namespace, tags, or free-text search.
+
+        Args:
+        namespace (str | None): Namespace used by this operation.
+        tags (list[str] | None): Tags used by this operation.
+        search (str | None): Search used by this operation.
+        limit (int): Limit used by this operation.
+        offset (int): Offset used by this operation.
+        permitted_repositories (list[tuple[str, str]] | None): Permitted repositories used by this operation.
+        permitted_resource_paths (list[str] | None): Permitted resource paths used by this operation.
 
     Returns:
-        list[RepositoryMetadataModel]: A list of matching repository metadata models.
+            list[RepositoryMetadataModel]: A list of matching repository metadata models.
 
-    Raises:
-        ValueError: If the search term exceeds the configured maximum length.
+        Raises:
+            ValueError: If the search term exceeds the configured maximum length.
     """
     if search and len(search) > MAX_SEARCH_LENGTH:
         raise ValueError(f"search must be {MAX_SEARCH_LENGTH} characters or fewer")

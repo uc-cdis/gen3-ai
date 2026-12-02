@@ -72,7 +72,14 @@ class S3StorageProvider(StorageProvider):
         await _s3_call(self.client.create_bucket, **create_kwargs)
 
     async def upload_stream(self, stream, object_key: str):
-        """Upload a stream directly to S3."""
+        """
+        Upload a stream directly to S3.
+
+        Args:
+            stream (Any): Stream used by this operation.
+            object_key (str): Object key used by this operation.
+
+        """
         await _s3_call(
             self.client.upload_fileobj,
             stream,
@@ -87,7 +94,14 @@ class S3StorageProvider(StorageProvider):
         object_key: str,
         local_path: str,
     ):
-        """Download an object from S3 to disk."""
+        """
+        Download an object from S3 to disk.
+
+        Args:
+            object_key (str): Object key used by this operation.
+
+            local_path (str): Local path used by this operation.
+        """
         await _s3_call(self.client.download_file, self.bucket_name, object_key, local_path)
 
     async def list_files(
@@ -95,10 +109,13 @@ class S3StorageProvider(StorageProvider):
         prefix: str,
     ) -> list[str]:
         """
-        List object keys under a prefix in S3.
+                List object keys under a prefix in S3.
+
+                Args:
+            prefix (str): Prefix used by this operation.
 
         Returns:
-            list[str]: List of object keys under the prefix.
+                    list[str]: List of object keys under the prefix.
         """
         paginator = await _s3_call(self.client.get_paginator, "list_objects_v2")
         keys: list[str] = []
@@ -114,7 +131,15 @@ class S3StorageProvider(StorageProvider):
         self,
         object_key: str,
     ) -> bool:
-        """Return whether an object key exists in S3."""
+        """
+        Return whether an object key exists in S3.
+
+        Args:
+            object_key (str): Object key used by this operation.
+
+        Returns:
+            bool: Whether the object exists.
+        """
         try:
             await _s3_call(self.client.head_object, Bucket=self.bucket_name, Key=object_key)
             return True
@@ -125,14 +150,25 @@ class S3StorageProvider(StorageProvider):
         self,
         object_key: str,
     ):
-        """Delete an object from S3."""
+        """
+        Delete an object from S3.
+
+        Args:
+            object_key (str): Object key used by this operation.
+
+        """
         await _s3_call(self.client.delete_object, Bucket=self.bucket_name, Key=object_key)
 
     async def delete_prefix(
         self,
         prefix: str,
     ):
-        """Delete all objects under a prefix in S3."""
+        """
+        Delete all objects under a prefix in S3.
+
+        Args:
+            prefix (str): Prefix used by this operation.
+        """
         keys = await self.list_files(prefix)
         if not keys:
             return
@@ -154,6 +190,10 @@ class S3StorageProvider(StorageProvider):
         """
         Generate a pre-signed download URL for an S3 object.
 
+        Args:
+            object_key (str): Object key used by this operation.
+            expiry_seconds (int): URL validity period in seconds.
+
         Returns:
             str: A presigned URL for downloading the object.
         """
@@ -165,7 +205,12 @@ class S3StorageProvider(StorageProvider):
         )
 
     async def get_file_path(self, object_key: str):
-        """Remote S3 objects have no local response path."""
+        """
+        Remote S3 objects have no local response path.
+
+        Args:
+            object_key (str): Object key used by this operation.
+        """
         del object_key
         return None
 
@@ -176,10 +221,15 @@ class S3StorageProvider(StorageProvider):
         checksum_sha256: str | None = None,
     ) -> str:
         """
-        Generate a pre-signed upload URL for an S3 object.
+                Generate a pre-signed upload URL for an S3 object.
+
+                Args:
+            object_key (str): Object key used by this operation.
+            expiry_seconds (int): Expiry seconds used by this operation.
+            checksum_sha256 (str | None): Checksum sha256 used by this operation.
 
         Returns:
-            str: A presigned URL for uploading the object.
+                    str: A presigned URL for uploading the object.
         """
         return await _s3_call(
             self.client.generate_presigned_url,
@@ -197,7 +247,15 @@ class S3StorageProvider(StorageProvider):
         self,
         object_key: str,
     ) -> dict:
-        """Return metadata for an S3 object key."""
+        """
+        Return metadata for an S3 object key.
+
+        Args:
+            object_key (str): Object key used by this operation.
+
+        Returns:
+            dict: Metadata returned by the S3 head-object operation.
+        """
         response = await _s3_call(
             self.client.head_object,
             Bucket=self.bucket_name,

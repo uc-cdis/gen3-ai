@@ -15,19 +15,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
 
+import huggingface_hub
 import pytest
-
-huggingface_hub = pytest.importorskip("huggingface_hub")
 
 
 def _client_settings() -> tuple[str, str | None, str]:
     """Return the endpoint, optional token, and namespace for the test run."""
-    endpoint = os.environ.get("GEN3_AI_MODEL_REPO_TEST_URL")
-    if not endpoint:
-        pytest.skip("set GEN3_AI_MODEL_REPO_TEST_URL to a running model-repository service")
+    endpoint = os.environ["GEN3_AI_MODEL_REPO_TEST_URL"]
     token = os.environ.get("HF_TOKEN") or os.environ.get("GEN3_AI_MODEL_REPO_TEST_TOKEN")
     if not token and os.environ.get("DEBUG_SKIP_AUTH", "false").lower() != "true":
-        pytest.skip("set HF_TOKEN or use DEBUG_SKIP_AUTH=true for local testing")
+        raise RuntimeError("HF tests require DEBUG_SKIP_AUTH=true when no token is configured")
     namespace = os.environ.get("GEN3_AI_MODEL_REPO_TEST_NAMESPACE", "hf-client-test")
     return endpoint.rstrip("/"), token, namespace
 
@@ -96,7 +93,7 @@ def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
         api.upload_folder(repo_id=repo_id, folder_path=str(source), revision="main", token=token)
 
         info = api.model_info(repo_id, revision="main", files_metadata=True, token=token)
-        siblings = {sibling.rfilename: sibling for sibling in info.siblings}
+        siblings = {sibling.rfilename: sibling for sibling in (info.siblings or [])}
         assert set(siblings) == set(expected)
         assert all((sibling.size or 0) > 0 for sibling in siblings.values())
         import httpx
@@ -192,7 +189,7 @@ def test_hf_cli_upload_and_download_round_trip(tmp_path: Path) -> None:
     endpoint, token, namespace = _client_settings()
     hf = shutil.which("hf")
     if not hf:
-        pytest.skip("the hf executable is not installed in the test environment")
+        raise RuntimeError("the hf executable is required by the default Model Repo test workflow")
     api = huggingface_hub.HfApi(endpoint=endpoint, token=token)
     repo_id = f"{namespace}/cli-{uuid4().hex}"
     source = tmp_path / "cli-source"

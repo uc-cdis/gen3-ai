@@ -9,7 +9,16 @@ from gen3_ai_model_repo.database.db import get_db_pool
 
 
 async def get_storage_keys_for_repository(namespace: str, model_name: str) -> list[str]:
-    """Return distinct storage keys referenced by every repository revision."""
+    """
+    Return distinct storage keys referenced by every repository revision.
+
+    Args:
+        namespace (str): Namespace used by this operation.
+        model_name (str): Model name used by this operation.
+
+    Returns:
+        list[str]: Distinct storage keys referenced by the repository.
+    """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -24,7 +33,17 @@ async def get_storage_keys_for_repository(namespace: str, model_name: str) -> li
 
 
 async def get_storage_keys_for_revision(namespace: str, model_name: str, revision_name: str) -> list[str]:
-    """Return storage keys referenced by one revision."""
+    """
+    Return storage keys referenced by one revision.
+
+    Args:
+        namespace (str): Namespace used by this operation.
+        model_name (str): Model name used by this operation.
+        revision_name (str): Revision name used by this operation.
+
+    Returns:
+        list[str]: Storage keys referenced by the revision.
+    """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -41,7 +60,15 @@ async def get_storage_keys_for_revision(namespace: str, model_name: str, revisio
 
 
 async def storage_key_is_referenced(object_key: str) -> bool:
-    """Return whether any remaining database record references an object key."""
+    """
+    Return whether any remaining database record references an object key.
+
+    Args:
+        object_key (str): Object key used by this operation.
+
+    Returns:
+        bool: Whether the storage key is still referenced.
+    """
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         return bool(await conn.fetchval("SELECT 1 FROM model_files WHERE s3_key=$1 LIMIT 1", object_key))
@@ -202,7 +229,18 @@ async def get_file_record(
     revision_name: str,
     file_path: str,
 ) -> dict | None:
-    """Return the metadata record for a single file in a revision, if present."""
+    """
+    Return the metadata record for a single file in a revision, if present.
+
+    Args:
+        namespace (str): Namespace used by this operation.
+        model_name (str): Model name used by this operation.
+        revision_name (str): Revision name used by this operation.
+        file_path (str): File path used by this operation.
+
+    Returns:
+        dict | None: The file record, if one exists.
+    """
     pool = await get_db_pool()
 
     async with pool.acquire() as conn:
@@ -245,10 +283,16 @@ async def delete_file(
     file_path: str,
 ) -> bool:
     """
-    Delete a file record from a specific revision.
+        Delete a file record from a specific revision.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        model_name (str): Model name used by this operation.
+        revision_name (str): Revision name used by this operation.
+        file_path (str): File path used by this operation.
 
     Returns:
-        bool: True if the file was successfully deleted, False otherwise.
+            bool: True if the file was successfully deleted, False otherwise.
     """
     pool = await get_db_pool()
     assert pool is not None, "Database pool is not initialized"
@@ -279,10 +323,15 @@ async def delete_files_for_revision(
     revision_name: str,
 ) -> bool:
     """
-    Delete all file records for a revision.
+        Delete all file records for a revision.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        model_name (str): Model name used by this operation.
+        revision_name (str): Revision name used by this operation.
 
     Returns:
-        bool: True if files were successfully deleted, False otherwise.
+            bool: True if files were successfully deleted, False otherwise.
     """
     pool = await get_db_pool()
     assert pool is not None, "Database pool is not initialized"

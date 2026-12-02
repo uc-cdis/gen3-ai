@@ -17,10 +17,16 @@ class AuthorizedRouter(APIRouter):
 
     def add_api_route(self, path, endpoint, *, responses=None, **kwargs):
         """
-        Add a route with standard authentication error responses.
+                Add a route with standard authentication error responses.
+
+                Args:
+            path (Any): Path used by this operation.
+            endpoint (Any): Endpoint used by this operation.
+            responses (Any): Responses used by this operation.
+            **kwargs (Any): Kwargs used by this operation.
 
         Returns:
-            The registered API route.
+                    The registered API route.
         """
         documented_responses = {**AUTHORIZATION_RESPONSES, **(responses or {})}
         return super().add_api_route(path, endpoint, responses=documented_responses, **kwargs)
@@ -28,10 +34,13 @@ class AuthorizedRouter(APIRouter):
 
 async def verify_authorization(request: Request):
     """
-    FastAPI dependency for authentication and authorization.
+        FastAPI dependency for authentication and authorization.
 
-    Validates a real bearer token (JWT), checks service-level access, and then
-    checks repository-level CRUD authorization when the route targets a model.
+        Validates a real bearer token (JWT), checks service-level access, and then
+        checks repository-level CRUD authorization when the route targets a model.
+
+    Args:
+        request (Request): Request used by this operation.
     """
 
     # Keep the service-level permission as the first gate for all requests.
@@ -61,13 +70,16 @@ async def verify_authorization(request: Request):
 
 async def get_allowed_repository_paths(request: Request) -> list[str] | None:
     """
-    Return repository read paths from one Arborist auth-mapping call.
+        Return repository read paths from one Arborist auth-mapping call.
 
-    ``None`` means debug authorization is bypassed and the caller may see all
-    repositories. An empty list is a real fail-closed authorization result.
+        ``None`` means debug authorization is bypassed and the caller may see all
+        repositories. An empty list is a real fail-closed authorization result.
+
+        Args:
+        request (Request): Request used by this operation.
 
     Returns:
-        Allowed repository resource paths, or ``None`` in debug bypass mode.
+            Allowed repository resource paths, or ``None`` in debug bypass mode.
     """
     if config.DEBUG_SKIP_AUTH and not request.headers.get("authorization"):
         return None

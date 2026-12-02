@@ -1,18 +1,31 @@
-# clear cache: rm -r ~/.cache/gen3
-# run with: HF_HUB_CACHE=~/.cache/gen3 HF_TOKEN=foobar HF_ENDPOINT=http://127.0.0.1:8000 uv run python transformers_example.py
+"""Download a configuration file from a local model-repository service.
 
+Run from ``services/gen3_ai_model_repo`` with ``DEBUG_SKIP_AUTH=true`` on the
+running service. Upload ``config.json`` to the repository first, and set
+``MODEL_REPO_ID`` and ``HF_ENDPOINT`` to the target repository and service:
 
-from huggingface_hub import hf_hub_download  # ty: ignore[unresolved-import]
+    env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN \
+    MODEL_REPO_ID=transformers-example/repo \
+    HF_HUB_DISABLE_IMPLICIT_TOKEN=true \
+    HF_HUB_DISABLE_XET=true \
+    HF_ENDPOINT=http://127.0.0.1:8000 \
+    uv run --with huggingface-hub==2.2.0 python docs/transformers_example.py
+"""
 
-# from transformers import AutoModel, AutoTokenizer
+import os
 
-MODEL_NAME = "test/repo"
-# or "uc-ctds/bge-large-en-v1.5-bio-mapping"
+from huggingface_hub import hf_hub_download
 
-path = hf_hub_download(repo_id=MODEL_NAME, filename="config.json", revision="main")
-# outputs = model(**inputs)
-#
-# print(outputs.last_hidden_state.shape)
+MODEL_REPO_ID = os.environ["MODEL_REPO_ID"]
+HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "http://127.0.0.1:8000")
+
+path = hf_hub_download(
+    repo_id=MODEL_REPO_ID,
+    filename="config.json",
+    revision="main",
+    endpoint=HF_ENDPOINT,
+    token=False,
+)
 print(f"Downloaded file to: {path}")
 
 with open(path) as f:

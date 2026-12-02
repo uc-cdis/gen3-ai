@@ -1,12 +1,12 @@
 """Route registration tests."""
 
-import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import gen3_ai_model_repo.routes.ai_models_files as file_routes
 import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
 from gen3_ai_model_repo.auth import verify_authorization
+from gen3_ai_model_repo.main import get_app
 from gen3_ai_model_repo.routes.ai_models_files import ai_models_files_router
 from gen3_ai_model_repo.routes.ai_models_repositories import ai_models_repositories_router
 from gen3_ai_model_repo.routes.ai_models_uploads import ai_models_uploads_router
@@ -159,7 +159,8 @@ def test_repository_metadata_exposes_huggingface_siblings(monkeypatch):
 
 def test_serialized_regular_siblings_parse_with_huggingface_model_info(monkeypatch):
     """Regular siblings parse with HF ModelInfo with or without file metadata."""
-    huggingface_hub = pytest.importorskip("huggingface_hub")
+    import huggingface_hub
+
     metadata = {"namespace": "ns", "repo": "repo", "description": "", "tags": []}
     revision = {"id": 42, "revision": "main", "sha": "commit-sha", "etag": "etag"}
     files = [{"path": "config.json", "type": "file", "oid": "sha256", "size": 12}]
@@ -183,9 +184,9 @@ def test_serialized_regular_siblings_parse_with_huggingface_model_info(monkeypat
     ]
     for body in response_bodies:
         parsed = huggingface_hub.ModelInfo(**body)
-        assert parsed.siblings[0].lfs is None
+        assert parsed.siblings and parsed.siblings[0].lfs is None
         parsed_with_metadata = huggingface_hub.ModelInfo(**body)
-        assert parsed_with_metadata.siblings[0].lfs is None
+        assert parsed_with_metadata.siblings and parsed_with_metadata.siblings[0].lfs is None
 
 
 def test_huggingface_create_repository_contract(monkeypatch):
@@ -206,6 +207,35 @@ def test_huggingface_create_repository_contract(monkeypatch):
     assert response.status_code == 200
     assert response.json() == {"url": "http://testserver/ns/repo", "repo_id": "ns/repo"}
     assert revisions[0][0] == ("ns", "repo")
+
+
+def test_huggingface_create_repository_denied_target_does_not_mutate(monkeypatch):
+    """Service access without target create access returns 403 before mutation."""
+    import common.auth as common_auth
+    import gen3_ai_model_repo.auth as service_auth
+    import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
+
+    calls = []
+
+    async def authorize(authz_resources, authz_service_name, authz_access_method="access", request=None, **kwargs):
+        del authz_service_name, request, kwargs
+        calls.append((authz_resources, authz_access_method))
+        if authz_resources == ["/ai_model_repo/ns/denied"]:
+            raise HTTPException(status_code=403, detail="denied")
+
+    monkeypatch.setattr(common_auth, "authorize_request", authorize)
+    monkeypatch.setattr(service_auth, "authorize_request", authorize)
+    monkeypatch.setattr(
+        repo_routes, "db_model_exists", lambda *args: (_ for _ in ()).throw(AssertionError("database called"))
+    )
+    monkeypatch.setattr(
+        repo_routes,
+        "create_model_with_initial_revision",
+        lambda *args: (_ for _ in ()).throw(AssertionError("database called")),
+    )
+    response = TestClient(get_app()).post("/api/repos/create", json={"name": "ns/denied", "repo_type": "model"})
+    assert response.status_code == 403
+    assert calls == [(["/services/gen3-ai-model-repo"], "access"), (["/ai_model_repo/ns/denied"], "create")]
 
 
 def test_huggingface_preupload_selects_regular_mode():

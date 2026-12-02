@@ -30,47 +30,12 @@ from gen3_ai_model_repo.routes.ai_models_shared import serialize_huggingface_sib
 from gen3_ai_model_repo.storage.helpers import get_storage_provider
 
 ai_models_files_router = AuthorizedRouter(
-    dependencies=[Depends(verify_authorization), Depends(validate_repository_path)]
+    dependencies=[Depends(verify_authorization), Depends(validate_repository_path)],
+    tags=["Models"],
 )
 REVISION_NOT_FOUND_DETAIL = "Revision not found"
 FILE_NOT_FOUND_DETAIL = "File not found"
 INVALID_FILE_ID_DETAIL = "file_id must be namespace:repo:revision:path for the requested repository"
-
-
-def _local_file_response(local_path, file_record):
-    """
-    Build the local response used by both GET and HEAD resolve routes.
-
-    Returns:
-        FileResponse: A response that lets Starlette derive file metadata and
-        suppress the body automatically for HEAD requests.
-    """
-    return FileResponse(
-        local_path,
-        media_type="application/octet-stream",
-        headers=build_file_metadata_headers(file_record["sha"], file_record["etag"] or "", file_record["size"]),
-    )
-
-
-def _parse_file_id(namespace: str, repo: str, file_id: str) -> tuple[str, str]:
-    """
-    Validate and split a composite file ID.
-
-    Returns:
-        A tuple containing the revision and file path.
-
-    Raises:
-        HTTPException: If the ID is malformed or targets another repository.
-    """
-    parts = file_id.split(":", 3)
-    if len(parts) != 4 or not all(parts):
-        raise HTTPException(status_code=422, detail=INVALID_FILE_ID_DETAIL)
-
-    file_namespace, file_repo, revision, path = parts
-    if file_namespace != namespace or file_repo != repo:
-        raise HTTPException(status_code=422, detail=INVALID_FILE_ID_DETAIL)
-
-    return revision, path
 
 
 @ai_models_files_router.get(
@@ -82,7 +47,6 @@ def _parse_file_id(namespace: str, repo: str, file_id: str) -> tuple[str, str]:
         status.HTTP_200_OK: {"description": "Successfully retrieved directory listing"},
         status.HTTP_404_NOT_FOUND: {"description": "Repository or path not found"},
     },
-    tags=["Models"],
 )
 @ai_models_files_router.get(
     "/api/models/{namespace}/{repo}/tree/{rev}/{path:path}",
@@ -93,7 +57,6 @@ def _parse_file_id(namespace: str, repo: str, file_id: str) -> tuple[str, str]:
         status.HTTP_200_OK: {"description": "Successfully retrieved path listing"},
         status.HTTP_404_NOT_FOUND: {"description": "Repository or path not found"},
     },
-    tags=["Models"],
 )
 async def list_repo_tree(
     namespace: str,
@@ -104,13 +67,21 @@ async def list_repo_tree(
     expand: bool = Query(False),
 ) -> list[TreeEntryModel]:
     """
-    List repository directory contents at a specific revision.
+        List repository directory contents at a specific revision.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        rev (str): Rev used by this operation.
+        path (str): Path used by this operation.
+        recursive (bool): Recursive used by this operation.
+        expand (bool): Expand used by this operation.
 
     Returns:
-        list[TreeEntryModel]: A list of tree entry models for the directory contents.
+            list[TreeEntryModel]: A list of tree entry models for the directory contents.
 
-    Raises:
-        HTTPException: If the repository is not found.
+        Raises:
+            HTTPException: If the repository is not found.
     """
     repo_exists = await db_model_exists(namespace, repo)
     if not repo_exists:
@@ -156,7 +127,6 @@ async def list_repo_tree(
     response_model=RevisionInfoModel,
     summary="Get revision metadata",
     description="Retrieve detailed metadata for a specific revision of a model repository including commit hash and ETag.",
-    tags=["Models"],
 )
 @ai_models_files_router.get(
     "/api/models/{namespace}/{repo}/revision/{revision}",
@@ -164,13 +134,18 @@ async def list_repo_tree(
 )
 async def get_model_revision(namespace: str, repo: str, revision: str) -> RevisionInfoModel:
     """
-    Retrieve revision metadata by revision name.
+        Retrieve revision metadata by revision name.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        revision (str): Revision used by this operation.
 
     Returns:
-        RevisionInfoModel: Hugging Face-compatible revision metadata.
+            RevisionInfoModel: Hugging Face-compatible revision metadata.
 
-    Raises:
-        HTTPException: If the revision is not found.
+        Raises:
+            HTTPException: If the revision is not found.
     """
 
     data = await db_get_revision(namespace, repo, revision)
@@ -203,7 +178,6 @@ async def get_model_revision(namespace: str, repo: str, revision: str) -> Revisi
         status.HTTP_302_FOUND: {"description": "Redirect to signed URL with metadata headers"},
         status.HTTP_404_NOT_FOUND: {"description": "File not found"},
     },
-    tags=["Models"],
 )
 @ai_models_files_router.head(
     "/{namespace}/{repo}/resolve/{rev}/{path:path}",
@@ -211,13 +185,19 @@ async def get_model_revision(namespace: str, repo: str, revision: str) -> Revisi
 )
 async def head_file(namespace: str, repo: str, rev: str, path: str):
     """
-    Get file metadata without downloading the file content.
+        Get file metadata without downloading the file content.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        rev (str): Rev used by this operation.
+        path (str): Path used by this operation.
 
     Returns:
-        RedirectResponse: A redirect response with file metadata headers.
+            RedirectResponse: A redirect response with file metadata headers.
 
-    Raises:
-        HTTPException: If the file is not found.
+        Raises:
+            HTTPException: If the file is not found.
     """
 
     file_record = await get_file_record(
@@ -256,7 +236,6 @@ async def head_file(namespace: str, repo: str, rev: str, path: str):
         status.HTTP_302_FOUND: {"description": "Redirect to signed URL for file download"},
         status.HTTP_404_NOT_FOUND: {"description": "File not found"},
     },
-    tags=["Models"],
 )
 @ai_models_files_router.get(
     "/{namespace}/{repo}/resolve/{rev}/{path:path}",
@@ -264,13 +243,19 @@ async def head_file(namespace: str, repo: str, rev: str, path: str):
 )
 async def get_file(namespace: str, repo: str, rev: str, path: str):
     """
-    Download a model file from a specific revision.
+        Download a model file from a specific revision.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        rev (str): Rev used by this operation.
+        path (str): Path used by this operation.
 
     Returns:
-        RedirectResponse: A redirect response with signed URL to download the file.
+            RedirectResponse: A redirect response with signed URL to download the file.
 
-    Raises:
-        HTTPException: If the file is not found.
+        Raises:
+            HTTPException: If the file is not found.
     """
     logging.info(f"Received request for file: {namespace}/{repo}/{rev}/{path}")
     file_record = await get_file_record(
@@ -302,14 +287,18 @@ async def get_file(namespace: str, repo: str, rev: str, path: str):
     response_model=FileListResponseModel,
     summary="List model files",
     description="List all tracked files in a repository revision with their metadata including size and content hashes.",
-    tags=["Models"],
 )
 async def list_model_files(namespace: str, repo: str, revision: str = "main") -> FileListResponseModel:
     """
-    List tracked files for a repository revision.
+        List tracked files for a repository revision.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        revision (str): Revision used by this operation.
 
     Returns:
-        FileListResponseModel: A model containing the list of files.
+            FileListResponseModel: A model containing the list of files.
     """
 
     files = await list_files_in_revision(namespace, repo, revision)
@@ -334,17 +323,21 @@ async def list_model_files(namespace: str, repo: str, revision: str = "main") ->
     response_model=FileMetadataModel,
     summary="Get file metadata",
     description="Retrieve metadata for a specific file in a repository including size, content hash, and storage location.",
-    tags=["Models"],
 )
 async def get_model_file(namespace: str, repo: str, file_id: str) -> FileMetadataModel:
     """
-    Retrieve file metadata from a repository using a file identifier.
+        Retrieve file metadata from a repository using a file identifier.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        file_id (str): File id used by this operation.
 
     Returns:
-        FileMetadataModel: The file metadata model.
+            FileMetadataModel: The file metadata model.
 
-    Raises:
-        HTTPException: If the file or repository is not found.
+        Raises:
+            HTTPException: If the file or repository is not found.
     """
 
     revision, path = _parse_file_id(namespace, repo, file_id)
@@ -366,17 +359,21 @@ async def get_model_file(namespace: str, repo: str, file_id: str) -> FileMetadat
     response_model=RevisionDeleteResponse,
     summary="Delete a file",
     description="Delete a tracked file from a repository revision. This removes the file tracking record but may not immediately delete storage.",
-    tags=["Models"],
 )
 async def delete_model_file(namespace: str, repo: str, file_id: str) -> RevisionDeleteResponse:
     """
-    Delete a tracked file from a repository revision.
+        Delete a tracked file from a repository revision.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        file_id (str): File id used by this operation.
 
     Returns:
-        RevisionDeleteResponse: Response indicating successful deletion.
+            RevisionDeleteResponse: Response indicating successful deletion.
 
-    Raises:
-        HTTPException: If the file or repository is not found.
+        Raises:
+            HTTPException: If the file or repository is not found.
     """
 
     revision, path = _parse_file_id(namespace, repo, file_id)
@@ -400,17 +397,21 @@ async def delete_model_file(namespace: str, repo: str, file_id: str) -> Revision
     response_model=RevisionDeleteResponse,
     summary="Delete a revision",
     description="Delete a specific revision and all files tracked under it from the repository.",
-    tags=["Models"],
 )
 async def delete_model_revision(namespace: str, repo: str, revision: str) -> RevisionDeleteResponse:
     """
-    Delete a revision and all files tracked under it.
+        Delete a revision and all files tracked under it.
+
+        Args:
+        namespace (str): Namespace used by this operation.
+        repo (str): Repo used by this operation.
+        revision (str): Revision used by this operation.
 
     Returns:
-        RevisionDeleteResponse: Response indicating successful deletion.
+            RevisionDeleteResponse: Response indicating successful deletion.
 
-    Raises:
-        HTTPException: If the revision or repository is not found.
+        Raises:
+            HTTPException: If the revision or repository is not found.
     """
 
     storage_keys = await get_storage_keys_for_revision(namespace, repo, revision)
@@ -430,3 +431,39 @@ async def delete_model_revision(namespace: str, repo: str, revision: str) -> Rev
                 extra={"namespace": namespace, "repo": repo, "revision": revision, "object_key": object_key},
             )
     return RevisionDeleteResponse(status="deleted", repo=f"{namespace}/{repo}", revision=revision)
+
+
+def _local_file_response(local_path, file_record):
+    """
+    Build the local response used by both GET and HEAD resolve routes.
+
+    Returns:
+        FileResponse: A response that lets Starlette derive file metadata and
+        suppress the body automatically for HEAD requests.
+    """
+    return FileResponse(
+        local_path,
+        media_type="application/octet-stream",
+        headers=build_file_metadata_headers(file_record["sha"], file_record["etag"] or "", file_record["size"]),
+    )
+
+
+def _parse_file_id(namespace: str, repo: str, file_id: str) -> tuple[str, str]:
+    """
+    Validate and split a composite file ID.
+
+    Returns:
+        A tuple containing the revision and file path.
+
+    Raises:
+        HTTPException: If the ID is malformed or targets another repository.
+    """
+    parts = file_id.split(":", 3)
+    if len(parts) != 4 or not all(parts):
+        raise HTTPException(status_code=422, detail=INVALID_FILE_ID_DETAIL)
+
+    file_namespace, file_repo, revision, path = parts
+    if file_namespace != namespace or file_repo != repo:
+        raise HTTPException(status_code=422, detail=INVALID_FILE_ID_DETAIL)
+
+    return revision, path

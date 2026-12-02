@@ -15,18 +15,15 @@ import sys
 import tempfile
 from uuid import uuid4
 
+import asyncpg
 import pytest
 import pytest_asyncio
-
-asyncpg = pytest.importorskip("asyncpg")
 
 
 @pytest_asyncio.fixture
 async def pg_connection(monkeypatch):
     """Connect to the explicitly configured disposable PostgreSQL database."""
-    dsn = os.environ.get("GEN3_AI_MODEL_REPO_TEST_DATABASE_URL")
-    if not dsn:
-        pytest.skip("set GEN3_AI_MODEL_REPO_TEST_DATABASE_URL for PostgreSQL integration tests")
+    dsn = os.environ["GEN3_AI_MODEL_REPO_TEST_DATABASE_URL"]
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
     try:
         async with pool.acquire() as connection:
@@ -270,9 +267,7 @@ async def test_completion_rejects_object_larger_than_reserved_bytes(pg_connectio
 
 def test_metrics_follow_create_upload_file_delete_and_repository_delete():
     """Run the metrics transition test in a fresh Prometheus subprocess."""
-    database_url = os.environ.get("GEN3_AI_MODEL_REPO_TEST_DATABASE_URL")
-    if not database_url:
-        pytest.skip("set GEN3_AI_MODEL_REPO_TEST_DATABASE_URL for PostgreSQL integration tests")
+    database_url = os.environ["GEN3_AI_MODEL_REPO_TEST_DATABASE_URL"]
     metrics_dir = tempfile.mkdtemp(prefix="gen3-model-repo-test-metrics-")
     environment = os.environ.copy()
     environment["GEN3_AI_MODEL_REPO_TEST_DATABASE_URL"] = database_url

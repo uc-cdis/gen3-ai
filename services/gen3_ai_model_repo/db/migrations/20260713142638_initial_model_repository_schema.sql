@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS model_files (
 
   file_size BIGINT NOT NULL,
 
-  content_sha TEXT NOT NULL,
+  content_sha TEXT,
 
   content_etag TEXT,
 
@@ -175,6 +175,9 @@ CREATE TABLE IF NOT EXISTS model_files (
 
 CREATE INDEX IF NOT EXISTS idx_model_files_revision -- noqa: PG01
 ON model_files (revision_id);
+
+CREATE INDEX IF NOT EXISTS idx_model_files_path -- noqa: PG01
+ON model_files (revision_id, file_path);
 
 CREATE INDEX IF NOT EXISTS idx_model_files_sha -- noqa: PG01
 ON model_files (content_sha);
@@ -216,6 +219,26 @@ COMMENT ON COLUMN model_files.s3_key IS
 COMMENT ON COLUMN model_revisions.revision_identifier IS
 'Commit SHA or revision identifier';
 
+-- ============================================================
+-- DURABLE UPLOAD INTENTS
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS model_upload_intents (
+  id UUID PRIMARY KEY,
+  namespace TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  revision_name TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  object_key TEXT NOT NULL UNIQUE,
+  checksum_sha256 TEXT NOT NULL,
+  reserved_bytes BIGINT NOT NULL,
+  expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  completed_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE INDEX IF NOT EXISTS idx_model_upload_intents_expiry -- noqa: PG01
+ON model_upload_intents (expires_at);
+
 -- ===========================================================================
 -- DOWNGRADE MIGRATION SQL
 -- ===========================================================================
@@ -223,6 +246,7 @@ COMMENT ON COLUMN model_revisions.revision_identifier IS
 SET lock_timeout = '10s';
 SET statement_timeout = '60s';
 
+DROP TABLE IF EXISTS model_upload_intents CASCADE;
 DROP TABLE IF EXISTS model_files CASCADE;
 DROP TABLE IF EXISTS model_revisions CASCADE;
 
