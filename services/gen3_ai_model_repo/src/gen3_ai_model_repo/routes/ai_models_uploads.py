@@ -7,14 +7,11 @@ import json
 import tempfile
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from gen3_ai_model_repo import config
 from gen3_ai_model_repo.auth import AuthorizedRouter, verify_authorization
 from gen3_ai_model_repo.config import logging
-from gen3_ai_model_repo.database.db import (
-    create_model_and_initial_revision as _create_model_and_initial_revision,
-)
 from gen3_ai_model_repo.database.db import (
     get_db_pool,
     get_lfs_upload_intent,
@@ -22,7 +19,6 @@ from gen3_ai_model_repo.database.db import (
 )
 from gen3_ai_model_repo.database.file_tracking import storage_key_is_referenced
 from gen3_ai_model_repo.database.repo_metadata import model_exists as db_model_exists
-from gen3_ai_model_repo.database.revisions import create_revision
 from gen3_ai_model_repo.database.upload_intents import (
     get_active_intent_by_checksum,
     get_upload_intents,
@@ -30,12 +26,9 @@ from gen3_ai_model_repo.database.upload_intents import (
 )
 from gen3_ai_model_repo.models.schemas import (
     DirectUploadCompleteRequest,
-    RevisionCreateRequest,
     RevisionModel,
-    UploadUrlRequest,
-    UploadUrlResponse,
 )
-from gen3_ai_model_repo.routes.ai_models_shared import MultipartUploadResponse, validate_repository_path
+from gen3_ai_model_repo.routes.ai_models_shared import validate_repository_path
 from gen3_ai_model_repo.storage.helpers import get_storage_provider
 from gen3_ai_model_repo.storage.keys import build_object_key, validate_key_component
 
@@ -77,81 +70,6 @@ def _validate_request_components(namespace: str, repo: str, revision_name: str) 
         validate_key_component(revision_name, "revision")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-async def _hash_upload_file(upload: UploadFile) -> tuple[str, str, int]:
-    """
-    Compute SHA256 and MD5 digests for an uploaded file without loading it into memory.
-
-    Returns:
-        tuple[str, str, int]: SHA256 digest, MD5 digest, and file size in bytes.
-    """
-    await upload.seek(0)
-    sha256 = hashlib.sha256()
-    md5 = hashlib.md5(usedforsecurity=False)
-    total_size = 0
-
-    while chunk := await upload.read(1024 * 1024):
-        sha256.update(chunk)
-        md5.update(chunk)
-        total_size += len(chunk)
-
-    await upload.seek(0)
-    return sha256.hexdigest(), md5.hexdigest(), total_size
-
-
-async def _process_uploaded_files(
-    files: list[UploadFile],
-    provider,
-    namespace: str,
-    repo: str,
-    revision_name: str,
-    attempt_id: str,
-) -> tuple[list[str], list[tuple[str, str, str, str, int, str | None]], int]:
-    """
-    Upload files to object storage and collect file metadata for persistence.
-
-    Returns:
-        tuple[list[str], list[tuple[str, str, str, str, int, str | None]], int]:
-            Object keys, file metadata tuples, and total file size.
-
-    Raises:
-        HTTPException: If a file is missing a filename.
-    """
-    uploaded_objects: list[str] = []
-    uploaded_file_records: list[tuple[str, str, str, str, int, str | None]] = []
-    total_size = 0
-
-    for upload in files:
-        if not upload.filename:
-            raise HTTPException(status_code=422, detail="Each uploaded file must have a filename")
-
-        file_sha, file_md5, file_size = await _hash_upload_file(upload)
-        if file_size > config.MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Uploaded file exceeds the maximum allowed size")
-        total_size += file_size
-        if total_size > config.MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Total upload size exceeds the maximum allowed size")
-
-        object_key = _build_object_key(namespace, repo, revision_name, f"{attempt_id}/{upload.filename}")
-        await provider.upload_stream(upload.file, object_key)
-
-        meta = await provider.get_file_metadata(object_key)
-        etag = meta.get("etag") or file_md5
-        stored_size = int(meta.get("size") or file_size)
-        uploaded_objects.append(object_key)
-        uploaded_file_records.append((upload.filename, object_key, file_sha, etag, stored_size, upload.content_type))
-
-    return uploaded_objects, uploaded_file_records, total_size
-
-
-async def _cleanup_uploaded_objects(provider, uploaded_objects: list[str]) -> None:
-    """Delete objects uploaded by a request that did not complete successfully."""
-    for object_key in uploaded_objects:
-        try:
-            await provider.delete_file(object_key)
-        except Exception:
-            logging.exception("Failed to clean up uploaded object", extra={"object_key": object_key})
 
 
 @ai_models_uploads_router.post(
@@ -329,197 +247,6 @@ async def lfs_verify_object(namespace: str, repo: str, oid: str, revision: str) 
     return {}
 
 
-@ai_models_uploads_router.post(
-    "/api/models/{namespace}/{repo}/upload",
-    response_model=MultipartUploadResponse,
-    summary="Upload model files",
-    description="Upload one or more files to create or update a model repository revision. Files are stored and tracked with their content hashes.",
-)
-async def upload_model(
-    request: Request,
-    namespace: str,
-    repo: str,
-    revision_name: str = Form("main"),
-    files: list[UploadFile] = File(...),
-) -> MultipartUploadResponse:
-    """
-        Upload one or more files and create a repository revision.
-
-        Args:
-        request (Request): Request used by this operation.
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        revision_name (str): Revision name used by this operation.
-        files (list[UploadFile]): Files used by this operation.
-
-    Returns:
-            MultipartUploadResponse: Response containing upload status and file details.
-
-        Raises:
-            HTTPException: If no files are provided or upload fails.
-    """
-
-    if not files:
-        raise HTTPException(status_code=422, detail="At least one file is required")
-    if len(files) > config.MAX_UPLOAD_FILES:
-        raise HTTPException(status_code=413, detail="Too many files in upload")
-    content_length = request.headers.get("content-length")
-    if content_length and content_length.isdigit() and int(content_length) > config.MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Upload exceeds the maximum allowed size")
-
-    _validate_request_components(namespace, repo, revision_name)
-    # The multipart endpoint creates a repository. Reject existing repositories
-    # before touching storage; callers adding a revision must use the revision
-    # and direct-upload completion flow.
-    if await db_model_exists(namespace, repo):
-        raise HTTPException(status_code=409, detail=f"Repository {namespace}/{repo} already exists")
-    for upload in files:
-        if not upload.filename:
-            raise HTTPException(status_code=422, detail="Each uploaded file must have a filename")
-        _build_object_key(namespace, repo, revision_name, upload.filename)
-
-    provider = get_storage_provider()
-    attempt_id = uuid4().hex
-    uploaded_objects: list[str] = []
-    try:
-        uploaded_objects, uploaded_file_records, total_size = await _process_uploaded_files(
-            files,
-            provider,
-            namespace,
-            repo,
-            revision_name,
-            attempt_id,
-        )
-
-        await (await get_model_repo_dal(get_db_pool)).create_multipart_revision(
-            namespace, repo, revision_name, uploaded_file_records, _create_model_and_initial_revision
-        )
-    except ValueError as exc:
-        await _cleanup_uploaded_objects(provider, uploaded_objects)
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except HTTPException:
-        await _cleanup_uploaded_objects(provider, uploaded_objects)
-        raise
-    except Exception:
-        await _cleanup_uploaded_objects(provider, uploaded_objects)
-        logging.exception(
-            "Multipart upload failed",
-            extra={"namespace": namespace, "repo": repo, "revision_name": revision_name},
-        )
-        raise HTTPException(status_code=500, detail="Failed to upload model files")
-
-    return MultipartUploadResponse(
-        status="uploaded",
-        repo=f"{namespace}/{repo}",
-        revision=revision_name,
-        files=len(files),
-        total_size=total_size,
-    )
-
-
-@ai_models_uploads_router.post(
-    "/api/models/{namespace}/{repo}/revisions",
-    response_model=RevisionModel,
-    summary="Create revision",
-    description="Create a new revision for an existing repository with an optional revision identifier and ETag.",
-)
-async def create_model_revision(
-    namespace: str,
-    repo: str,
-    request: RevisionCreateRequest,
-) -> RevisionModel:
-    """
-        Create a revision for an existing repository.
-
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        request (RevisionCreateRequest): Request used by this operation.
-
-    Returns:
-            RevisionModel: The created revision model.
-
-        Raises:
-            HTTPException: If the repository is not found.
-    """
-
-    _validate_request_components(namespace, repo, request.revision_name)
-    revision = await create_revision(namespace, repo, request.revision_name, request.revision_identifier, request.etag)
-    if not revision:
-        raise HTTPException(status_code=404, detail="Repository not found")
-    return RevisionModel(**{"id": str(revision["id"]), "revision": revision["revision"], "sha": revision["sha"] or ""})
-
-
-@ai_models_uploads_router.post(
-    "/api/models/{namespace}/{repo}/upload-url",
-    response_model=UploadUrlResponse,
-    summary="Generate upload URL",
-    description="Generate a presigned URL for uploading a file directly to object storage for a specific repository revision.",
-)
-async def generate_upload_url(namespace: str, repo: str, request: UploadUrlRequest) -> UploadUrlResponse:
-    """
-        Generate a storage upload URL for a file in a revision.
-
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        request (UploadUrlRequest): Request used by this operation.
-
-    Returns:
-            UploadUrlResponse: Response containing the upload URL and object key.
-
-        Raises:
-            HTTPException: If local storage does not support direct upload URLs.
-    """
-
-    try:
-        checksum_bytes = base64.b64decode(request.checksum_sha256, validate=True)
-    except (ValueError, TypeError):
-        raise HTTPException(status_code=422, detail="checksum_sha256 must be valid base64") from None
-    if len(checksum_bytes) != 32:
-        raise HTTPException(status_code=422, detail="checksum_sha256 must decode to 32 bytes")
-    checksum_hex = checksum_bytes.hex()
-    intent_id = uuid4()
-    object_key = _build_object_key(namespace, repo, request.revision_name, f"{intent_id}/{request.file_name}")
-    provider = get_storage_provider()
-    try:
-        upload_url = await provider.generate_upload_url(object_key, checksum_sha256=request.checksum_sha256)
-    except NotImplementedError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail="Direct upload URLs are not supported for local storage; use the multipart upload endpoint",
-        ) from exc
-    try:
-        upload_id = await reserve_upload(
-            namespace,
-            repo,
-            request.revision_name,
-            request.file_name,
-            object_key,
-            checksum_hex,
-            request.file_size,
-            intent_id=intent_id,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=413, detail=str(exc)) from exc
-    return UploadUrlResponse(
-        upload_url=upload_url,
-        object_key=object_key,
-        method="PUT",
-        upload_id=str(upload_id),
-        headers={
-            "x-amz-sdk-checksum-algorithm": "SHA256",
-            "x-amz-checksum-sha256": request.checksum_sha256,
-        },
-    )
-
-
-@ai_models_uploads_router.post(
-    "/api/models/{namespace}/{repo}/complete-upload",
-    response_model=RevisionModel,
-    summary="Complete file upload",
-    description="Finalize an upload by creating or updating a revision and tracking records for all uploaded files in object storage.",
-)
 async def complete_upload(
     namespace: str,
     repo: str,

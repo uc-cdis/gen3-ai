@@ -313,7 +313,6 @@ async def metrics_transition_child(pg_connection, monkeypatch):
     namespace = f"metrics-{uuid4().hex}"
     repo = "transitions"
     payload = b"metrics-payload"
-    checksum_b64 = base64.b64encode(hashlib.sha256(payload).digest()).decode()
 
     class Provider:
         def __init__(self):
@@ -321,6 +320,9 @@ async def metrics_transition_child(pg_connection, monkeypatch):
 
         async def generate_upload_url(self, object_key, **kwargs):
             return f"stub://{object_key}"
+
+        async def upload_stream(self, stream, object_key):
+            self.objects[object_key] = stream.read()
 
         async def get_file_metadata(self, object_key):
             value = self.objects[object_key]
@@ -368,7 +370,8 @@ async def metrics_transition_child(pg_connection, monkeypatch):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
             await main.update_metrics(app)
             baseline = gauge_values((await client.get("/metrics/")).text)
-            created = await client.post(f"/api/models/{namespace}/{repo}", json={"description": "metrics"})
+            repo_id = f"{namespace}/{repo}"
+            created = await client.post("/api/repos/create", json={"name": repo_id, "repo_type": "model"})
             assert created.status_code == 200
             await main.update_metrics(app)
             await assert_gauges(
@@ -380,23 +383,28 @@ async def metrics_transition_child(pg_connection, monkeypatch):
                 },
             )
 
-            intent_response = await client.post(
-                f"/api/models/{namespace}/{repo}/upload-url",
-                json={
-                    "revision_name": "main",
-                    "file_name": "config.json",
-                    "checksum_sha256": checksum_b64,
-                    "file_size": len(payload),
-                },
+            preupload = await client.post(
+                f"/api/models/{namespace}/{repo}/preupload/main",
+                json={"files": [{"path": "config.json", "size": len(payload)}]},
             )
-            assert intent_response.status_code == 200, intent_response.text
-            intent = intent_response.json()
-            provider.objects[intent["object_key"]] = payload
-            completed = await client.post(
-                f"/api/models/{namespace}/{repo}/complete-upload",
-                json={"revision_name": "main", "upload_ids": [intent["upload_id"]]},
+            assert preupload.status_code == 200, preupload.text
+            commit = await client.post(
+                f"/api/models/{namespace}/{repo}/commit/main",
+                content=(
+                    json.dumps(
+                        {
+                            "key": "file",
+                            "value": {
+                                "path": "config.json",
+                                "encoding": "base64",
+                                "content": base64.b64encode(payload).decode(),
+                            },
+                        }
+                    )
+                    + "\n"
+                ),
             )
-            assert completed.status_code == 200, completed.text
+            assert commit.status_code == 200, commit.text
             await assert_gauges(
                 client,
                 {
@@ -406,20 +414,7 @@ async def metrics_transition_child(pg_connection, monkeypatch):
                 },
             )
 
-            deleted_file = await client.delete(
-                f"/api/models/{namespace}/{repo}/files/{namespace}:{repo}:main:config.json"
-            )
-            assert deleted_file.status_code == 200, deleted_file.text
-            await assert_gauges(
-                client,
-                {
-                    "models_count": baseline["models_count"] + 1,
-                    "files_count": baseline["files_count"],
-                    "total_size_bytes": baseline["total_size_bytes"],
-                },
-            )
-
-            deleted_repo = await client.delete(f"/api/models/{namespace}/{repo}")
+            deleted_repo = await client.request("DELETE", "/api/repos/delete", json={"name": repo_id})
             assert deleted_repo.status_code == 200, deleted_repo.text
             await assert_gauges(client, baseline)
     finally:
@@ -598,109 +593,3 @@ async def test_lfs_proxy_rejects_expired_capability(pg_connection, monkeypatch):
     finally:
         async with pg_connection.acquire() as connection:
             await connection.execute("DELETE FROM model_upload_intents WHERE id=$1", intent_id)
-
-
-@pytest.mark.asyncio
-async def test_existing_repository_later_revision_direct_upload_flow(pg_connection, monkeypatch, tmp_path):
-    """Exercise repository creation, direct revision completion, and 409 safety."""
-    from fastapi import FastAPI
-    from httpx import ASGITransport, AsyncClient
-
-    import gen3_ai_model_repo.database.db as database
-    import gen3_ai_model_repo.routes.ai_models_files as file_routes
-    import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
-    import gen3_ai_model_repo.routes.ai_models_uploads as upload_routes
-    from gen3_ai_model_repo.auth import verify_authorization
-    from gen3_ai_model_repo.routes.ai_models_files import ai_models_files_router
-    from gen3_ai_model_repo.routes.ai_models_repositories import ai_models_repositories_router
-    from gen3_ai_model_repo.routes.ai_models_uploads import ai_models_uploads_router
-
-    namespace = f"tx-{uuid4().hex}"
-    repo = "later-revision"
-    payload = b"revision-two"
-    checksum_b64 = base64.b64encode(hashlib.sha256(payload).digest()).decode()
-
-    class Provider:
-        def __init__(self):
-            self.objects = {}
-
-        async def generate_upload_url(self, object_key, **kwargs):
-            return f"stub://{object_key}"
-
-        async def get_file_metadata(self, object_key):
-            value = self.objects[object_key]
-            return {"size": len(value), "etag": "etag", "checksum_sha256": hashlib.sha256(value).hexdigest()}
-
-        async def get_file_path(self, object_key):
-            path = tmp_path / object_key
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(self.objects[object_key])
-            return path
-
-        async def delete_file(self, object_key):
-            self.objects.pop(object_key, None)
-
-        async def delete_prefix(self, prefix):
-            for key in list(self.objects):
-                if key.startswith(prefix):
-                    self.objects.pop(key)
-
-    provider = Provider()
-    monkeypatch.setattr(database, "db_pool", pg_connection)
-    for module in (upload_routes, file_routes, repo_routes):
-        monkeypatch.setattr(module, "get_storage_provider", lambda provider=provider: provider)
-
-    app = FastAPI()
-    app.include_router(ai_models_repositories_router)
-    app.include_router(ai_models_uploads_router)
-    app.include_router(ai_models_files_router)
-    app.dependency_overrides[verify_authorization] = lambda: None
-
-    try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
-            assert (
-                await client.post(f"/api/models/{namespace}/{repo}", json={"description": "test"})
-            ).status_code == 200
-            upload_url = await client.post(
-                f"/api/models/{namespace}/{repo}/upload-url",
-                json={
-                    "revision_name": "v2",
-                    "file_name": "config.json",
-                    "checksum_sha256": checksum_b64,
-                    "file_size": len(payload),
-                },
-            )
-            if upload_url.status_code == 422:
-                raise AssertionError(upload_url.text)
-            assert upload_url.status_code == 200
-            intent = upload_url.json()
-            provider.objects[intent["object_key"]] = payload
-            completed = await client.post(
-                f"/api/models/{namespace}/{repo}/complete-upload",
-                json={"revision_name": "v2", "upload_ids": [intent["upload_id"]]},
-            )
-            assert completed.status_code == 200
-            resolved_before = await client.get(f"/api/models/{namespace}/{repo}/resolve/v2/config.json")
-            assert resolved_before.content == payload
-            assert (await client.head(f"/api/models/{namespace}/{repo}/resolve/v2/config.json")).headers[
-                "x-linked-size"
-            ] == str(len(payload))
-            replay = await client.post(
-                f"/api/models/{namespace}/{repo}/complete-upload",
-                json={"revision_name": "v2", "upload_ids": [intent["upload_id"]]},
-            )
-            assert replay.status_code == 404
-            existing = dict(provider.objects)
-            multipart = await client.post(
-                f"/api/models/{namespace}/{repo}/upload",
-                data={"revision_name": "main"},
-                files={"files": ("config.json", b"must-not-replace", "application/json")},
-            )
-            assert multipart.status_code == 409
-            assert provider.objects == existing
-            resolved_after = await client.get(f"/api/models/{namespace}/{repo}/resolve/v2/config.json")
-            assert resolved_after.status_code == 200
-            assert resolved_after.content == resolved_before.content == payload
-    finally:
-        async with pg_connection.acquire() as connection:
-            await connection.execute("DELETE FROM models WHERE namespace=$1", namespace)

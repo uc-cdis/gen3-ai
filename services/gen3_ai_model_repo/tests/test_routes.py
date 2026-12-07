@@ -23,20 +23,17 @@ def test_openapi_includes_model_routes():
     paths = openapi["paths"]
     assert "/api/models" in paths
     assert "/api/models/{namespace}/{repo}" in paths
-    assert "/api/models/{namespace}/{repo}/revisions" in paths
-    assert "patch" in paths["/api/models/{namespace}/{repo}"]
+    assert "get" in paths["/api/models/{namespace}/{repo}"]
 
 
-def test_huggingface_metadata_and_resolve_aliases_are_registered():
-    """Keep the canonical metadata and both HF resolve URL forms available."""
+def test_huggingface_metadata_and_resolve_routes_are_registered():
+    """Keep HF metadata and the root-level resolve URL available."""
     app = FastAPI()
     app.include_router(ai_models_files_router)
     app.include_router(ai_models_repositories_router)
     app.include_router(ai_models_uploads_router)
     paths = TestClient(app).get("/openapi.json").json()["paths"]
 
-    assert "/api/models/{namespace}/{repo}/info" in paths
-    assert "/api/models/{namespace}/{repo}/resolve/{rev}/{path}" in paths
     assert "/{namespace}/{repo}/resolve/{rev}/{path}" in paths
     assert "/api/models/{namespace}/{repo}/revision/{revision}" in paths
     assert "get" not in paths["/api/models/{namespace}/{repo}/revisions/{revision}"]
@@ -72,38 +69,8 @@ def test_revision_detail_singular_route_returns_metadata(monkeypatch):
     }
 
 
-def test_revision_list_and_detail_use_explicit_id_semantics(monkeypatch):
-    """Revision detail uses the repo ID while the revision list keeps row IDs."""
-    revision = {"id": 42, "revision": "main", "sha": "commit-sha", "etag": "etag"}
-    monkeypatch.setattr(file_routes, "db_get_revision", lambda *args: _async_value(revision))
-    monkeypatch.setattr(
-        file_routes,
-        "get_model_metadata",
-        lambda *args: _async_value({"namespace": "ns", "repo": "repo", "description": "", "tags": []}),
-    )
-    monkeypatch.setattr(file_routes, "list_files_in_revision", lambda *args, **kwargs: _async_value([]))
-    monkeypatch.setattr(repo_routes, "db_model_exists", lambda *args: _async_value(True))
-    monkeypatch.setattr(repo_routes, "list_revisions", lambda *args: _async_value([revision]))
-    app = FastAPI()
-    app.include_router(ai_models_files_router)
-    app.include_router(ai_models_repositories_router)
-    app.dependency_overrides[verify_authorization] = lambda: None
-
-    client = TestClient(app)
-    detail_response = client.get("/api/models/ns/repo/revision/main")
-    listing_response = client.get("/api/models/ns/repo/revisions")
-    assert detail_response.status_code == 200
-    assert listing_response.status_code == 200
-    detail = detail_response.json()
-    listing = listing_response.json()["revisions"][0]
-
-    assert detail["id"] == "ns/repo"
-    assert listing["id"] == "42"
-    assert detail["sha"] == listing["sha"] == "commit-sha"
-
-
-def test_info_matches_canonical_repository_metadata(monkeypatch):
-    """The legacy /info alias returns the canonical repository body."""
+def test_repository_metadata_matches_huggingface_shape(monkeypatch):
+    """The canonical repository metadata route returns the HF-compatible body."""
     metadata = {"namespace": "ns", "repo": "repo", "description": "demo", "tags": []}
     revision = {"id": 42, "revision": "main", "sha": "commit-sha", "etag": "etag"}
     files = [{"type": "file", "oid": "sha", "size": 3, "path": "a.txt"}]
@@ -117,18 +84,13 @@ def test_info_matches_canonical_repository_metadata(monkeypatch):
 
     client = TestClient(app)
     canonical_response = client.get("/api/models/ns/repo")
-    alias_response = client.get("/api/models/ns/repo/info")
     assert canonical_response.status_code == 200
-    assert alias_response.status_code == 200
     canonical = canonical_response.json()
-    alias = alias_response.json()
-
-    assert canonical["id"] == alias["id"] == "ns/repo"
-    assert canonical["metadata"]["namespace"] == alias["metadata"]["namespace"] == "ns"
-    assert canonical["metadata"]["repo"] == alias["metadata"]["repo"] == "repo"
-    assert canonical["metadata"]["description"] == alias["metadata"]["description"] == "demo"
-    assert canonical["metadata"]["tags"] == alias["metadata"]["tags"] == []
-    assert alias == canonical
+    assert canonical["id"] == "ns/repo"
+    assert canonical["metadata"]["namespace"] == "ns"
+    assert canonical["metadata"]["repo"] == "repo"
+    assert canonical["metadata"]["description"] == "demo"
+    assert canonical["metadata"]["tags"] == []
 
 
 def test_repository_metadata_exposes_huggingface_siblings(monkeypatch):

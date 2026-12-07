@@ -1,7 +1,5 @@
 """API behavior tests for model repository routes."""
 
-from datetime import datetime
-
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -47,28 +45,6 @@ def test_list_models_empty_returns_200(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"models": [], "page": 1, "page_size": 100, "next_page": None, "prev_page": None}
-
-
-def test_list_model_revisions_empty_returns_200(monkeypatch):
-    """Return an empty revision list for an existing repository."""
-    import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
-
-    async def fake_exists(namespace, repo):
-        del namespace, repo
-        return True
-
-    async def fake_list_revisions(namespace, repo):
-        del namespace, repo
-        return []
-
-    monkeypatch.setattr(repo_routes, "db_model_exists", fake_exists)
-    monkeypatch.setattr(repo_routes, "list_revisions", fake_list_revisions)
-
-    client = _build_test_client()
-    response = client.get("/api/models/ns/repo/revisions")
-
-    assert response.status_code == 200
-    assert response.json() == {"repo": "ns/repo", "revisions": []}
 
 
 def test_tree_empty_repository_returns_200_empty_list(monkeypatch):
@@ -128,7 +104,7 @@ def test_remote_resolve_redirect_preserves_file_metadata_headers(monkeypatch):
     client = _build_test_client()
 
     for method in ("get", "head"):
-        response = client.request(method, "/api/models/ns/repo/resolve/main/config.json", follow_redirects=False)
+        response = client.request(method, "/ns/repo/resolve/main/config.json", follow_redirects=False)
         assert response.status_code == 302
         assert response.headers["location"].startswith("http://storage.invalid/")
         assert response.headers["x-repo-commit"] == "revision-sha"
@@ -218,45 +194,11 @@ def test_tree_missing_repository_returns_404(monkeypatch):
     assert response.status_code == 404
 
 
-def test_file_id_rejects_malformed_and_mismatched_ids():
-    """Reject malformed and cross-repository file identifiers."""
-    client = _build_test_client()
-
-    malformed = client.get("/api/models/ns/repo/files/config.json")
-    mismatched = client.delete("/api/models/ns/repo/files/other:repository:main:config.json")
-
-    assert malformed.status_code == 422
-    assert mismatched.status_code == 422
-
-
-def test_update_repository_requires_authorization(monkeypatch):
-    """Require authorization for repository metadata updates."""
-    import gen3_ai_model_repo.auth as auth
-
-    async def deny_request(**kwargs):
-        from fastapi import HTTPException
-
-        raise HTTPException(status_code=403, detail="denied")
-
-    monkeypatch.setattr(auth, "authorize_request", deny_request)
-    app = FastAPI()
-    app.include_router(ai_models_repositories_router)
-    client = TestClient(app)
-
-    response = client.patch("/api/models/ns/repo", json={"description": "updated"})
-
-    assert "/api/models/{namespace}/{repo}" in client.get("/openapi.json").json()["paths"]
-    assert response.status_code == 403
-
-
 @pytest.mark.parametrize(
     ("method", "path", "expected_action"),
     [
         ("GET", "/api/models/ns/repo", "read"),
-        ("HEAD", "/api/models/ns/repo/resolve/main/config.json", "read"),
-        ("PATCH", "/api/models/ns/repo", "update"),
-        ("DELETE", "/api/models/ns/repo", "delete"),
-        ("DELETE", "/api/models/ns/repo/files/ns:repo:main:config.json", "delete"),
+        ("HEAD", "/ns/repo/resolve/main/config.json", "read"),
     ],
 )
 def test_repository_authorization_denial_happens_before_handlers(monkeypatch, method, path, expected_action):
@@ -286,70 +228,3 @@ def test_repository_authorization_denial_happens_before_handlers(monkeypatch, me
         ([auth.config.AUTHZ_SERVICE_RESOURCE], "access"),
         (["/ai_model_repo/ns/repo"], expected_action),
     ]
-
-
-def test_upload_rejects_too_many_files(monkeypatch):
-    """Reject multipart uploads that exceed the configured file limit."""
-    import gen3_ai_model_repo.routes.ai_models_uploads as upload_routes
-
-    monkeypatch.setattr(upload_routes.config, "MAX_UPLOAD_FILES", 1)
-    client = _build_test_client()
-
-    response = client.post(
-        "/api/models/ns/repo/upload",
-        files=[
-            ("files", ("one.bin", b"1", "application/octet-stream")),
-            ("files", ("two.bin", b"2", "application/octet-stream")),
-        ],
-    )
-
-    assert response.status_code == 413
-
-
-def test_upload_rejects_content_length_before_processing(monkeypatch):
-    """Reject uploads whose declared content exceeds the configured limit."""
-    import gen3_ai_model_repo.routes.ai_models_uploads as upload_routes
-
-    monkeypatch.setattr(upload_routes.config, "MAX_UPLOAD_BYTES", 1)
-    client = _build_test_client()
-
-    response = client.post(
-        "/api/models/ns/repo/upload",
-        files=[("files", ("model.bin", b"model", "application/octet-stream"))],
-    )
-
-    assert response.status_code == 413
-
-
-def test_update_repository_metadata(monkeypatch):
-    """Update repository description and tags through the API."""
-    import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
-
-    async def fake_exists(namespace, repo):
-        del namespace, repo
-        return True
-
-    async def fake_update(namespace, model_name, description=None, tags=None):
-        return {
-            "namespace": namespace,
-            "repo": model_name,
-            "description": description,
-            "tags": tags or [],
-            "created_at": datetime(2026, 7, 21),
-        }
-
-    monkeypatch.setattr(repo_routes, "db_model_exists", fake_exists)
-    monkeypatch.setattr(repo_routes, "update_model_metadata", fake_update)
-
-    client = _build_test_client()
-    response = client.patch(
-        "/api/models/ns/repo",
-        json={"description": "updated", "tags": ["prod"]},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["namespace"] == "ns"
-    assert body["repo"] == "repo"
-    assert body["description"] == "updated"
-    assert body["tags"] == ["prod"]

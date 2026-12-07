@@ -11,6 +11,10 @@ logging = common_config.logging
 # name of the top-level package in this service
 logging.name = "gen3_ai_model_repo"
 
+# Deployment identity used by logs, traces, profiles, and the Kubernetes app label.
+# Keep this hyphenated and separate from the Python package name above.
+DEPLOYMENT_SERVICE_NAME = "gen3-ai-model-repo"
+
 
 PGDRIVER = starlette_config("PGDRIVER", default="postgresql")
 PGUSER = starlette_config("PGUSER", default="postgres")

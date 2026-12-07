@@ -164,8 +164,9 @@ env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN \
 ## Storage providers
 
 Use local storage for one process during development and an S3-compatible
-provider for multi-instance or production deployments. Direct presigned upload
-URLs require S3-compatible storage; local storage uses multipart upload.
+provider for multi-instance or production deployments. Hugging Face regular
+and legacy-LFS uploads use the commit protocol and service-issued transfer
+callbacks; Xet is not supported.
 Optional SeaweedFS setup is documented in
 [`docs/model_repo_s3.md`](../../docs/model_repo_s3.md). It is not required by
 the default test workflow.

@@ -15,32 +15,24 @@ from gen3_ai_model_repo.database.file_tracking import (
     storage_key_is_referenced,
 )
 from gen3_ai_model_repo.database.repo_metadata import (
-    create_model_metadata,
     create_model_with_initial_revision,
     delete_model_metadata,
     get_model_metadata,
     list_models,
-    update_model_metadata,
 )
 from gen3_ai_model_repo.database.repo_metadata import model_exists as db_model_exists
 from gen3_ai_model_repo.database.revisions import get_revision as db_get_revision
-from gen3_ai_model_repo.database.revisions import list_revisions
 from gen3_ai_model_repo.models.schemas import (
     DeleteModelResponse,
     PaginatedRepositoryResponse,
     RepositoryInfoModel,
-    RepositoryMetadataModel,
     RepositoryModel,
-    RevisionListResponseModel,
-    RevisionModel,
     TreeEntryModel,
 )
 from gen3_ai_model_repo.routes.ai_models_shared import (
     DEFAULT_SECURITY_FILE_STATUS,
     HuggingFaceCreateRepositoryRequest,
     HuggingFaceDeleteRepositoryRequest,
-    RepositoryCreateRequest,
-    RepositoryUpdateRequest,
     serialize_huggingface_siblings,
     validate_repository_path,
 )
@@ -253,95 +245,6 @@ async def get_repository(namespace: str, repo: str) -> RepositoryInfoModel:
     )
 
 
-@ai_models_repositories_router.post(
-    "/api/models/{namespace}/{repo}",
-    response_model=RepositoryMetadataModel,
-    summary="Create a new model repository",
-    description="Create metadata for a new model repository with optional description and tags.",
-)
-async def create_repository(
-    namespace: str,
-    repo: str,
-    request: RepositoryCreateRequest,
-) -> RepositoryMetadataModel:
-    """
-        Create repository metadata for a new repository.
-
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        request (RepositoryCreateRequest): Request used by this operation.
-
-    Returns:
-            RepositoryMetadataModel: The created repository metadata.
-
-        Raises:
-            HTTPException: If the repository already exists or creation fails.
-    """
-
-    if await db_model_exists(namespace, repo):
-        raise HTTPException(status_code=409, detail=f"Repository {namespace}/{repo} already exists")
-
-    return await create_model_metadata(
-        namespace=namespace,
-        model_name=repo,
-        description=request.description or "",
-        tags=request.tags,
-    )
-
-
-@ai_models_repositories_router.patch(
-    "/api/models/{namespace}/{repo}",
-    response_model=RepositoryMetadataModel,
-    summary="Update repository metadata",
-    description="Update mutable metadata fields such as description and tags for a model repository.",
-)
-async def update_repository(
-    namespace: str,
-    repo: str,
-    request: RepositoryUpdateRequest,
-) -> RepositoryMetadataModel:
-    """
-        Update mutable metadata fields for a repository.
-
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        request (RepositoryUpdateRequest): Request used by this operation.
-
-    Returns:
-            RepositoryMetadataModel: The updated repository metadata.
-
-        Raises:
-            HTTPException: If the repository is not found.
-    """
-
-    if not await db_model_exists(namespace, repo):
-        raise HTTPException(status_code=404, detail=REPOSITORY_NOT_FOUND_DETAIL)
-
-    updated = await update_model_metadata(
-        namespace=namespace,
-        model_name=repo,
-        description=request.description,
-        tags=request.tags,
-    )
-    if not updated:
-        raise HTTPException(status_code=404, detail=REPOSITORY_NOT_FOUND_DETAIL)
-    return updated
-
-
-@ai_models_repositories_router.delete(
-    "/api/models/{namespace}/{repo}",
-    response_model=DeleteModelResponse,
-    summary="Delete a model repository",
-    description="Delete a model repository including its metadata from the database and files from disk.",
-    responses={
-        status.HTTP_200_OK: {"description": "Model successfully deleted"},
-        status.HTTP_401_UNAUTHORIZED: {"description": "User unauthenticated"},
-        status.HTTP_403_FORBIDDEN: {"description": "User does not have access"},
-        status.HTTP_404_NOT_FOUND: {"description": "Repository not found"},
-    },
-)
 async def delete_model(namespace: str, repo: str) -> DeleteModelResponse:
     """
         Delete a model repository.
@@ -390,80 +293,3 @@ async def delete_model(namespace: str, repo: str) -> DeleteModelResponse:
         )
 
     return DeleteModelResponse(status="deleted", repo=f"{namespace}/{repo}")
-
-
-@ai_models_repositories_router.get(
-    "/api/models/{namespace}/{repo}/revisions",
-    response_model=RevisionListResponseModel,
-    summary="List model revisions",
-    description="Retrieve all revisions of a model repository from the database.",
-    responses={
-        status.HTTP_200_OK: {"description": "Successfully retrieved revision list"},
-        status.HTTP_401_UNAUTHORIZED: {"description": "User unauthenticated"},
-        status.HTTP_403_FORBIDDEN: {"description": "User does not have access"},
-        status.HTTP_404_NOT_FOUND: {"description": "Repository not found"},
-    },
-)
-async def list_model_revisions(namespace: str, repo: str) -> RevisionListResponseModel:
-    """
-        List all revisions of a model repository.
-
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-
-    Returns:
-            RevisionListResponseModel: A list of all revisions for the repository.
-
-        Raises:
-            HTTPException: If the repository is not found.
-    """
-
-    repo_exists_check = await db_model_exists(namespace, repo)
-    if not repo_exists_check:
-        raise HTTPException(status_code=404, detail=REPOSITORY_NOT_FOUND_DETAIL)
-
-    revisions_data = await list_revisions(namespace, repo)
-
-    revisions = [
-        RevisionModel(
-            id=str(rev["id"]),
-            revision=rev["revision"],
-            sha=rev["sha"],
-        )
-        for rev in revisions_data
-    ]
-
-    return RevisionListResponseModel(
-        repo=f"{namespace}/{repo}",
-        revisions=revisions,
-    )
-
-
-@ai_models_repositories_router.get(
-    "/api/models/{namespace}/{repo}/info",
-    response_model=RepositoryInfoModel,
-    summary="Get model repository information",
-    description="Retrieve comprehensive information about a model repository including metadata, files, and revision info.",
-    responses={
-        status.HTTP_200_OK: {"description": "Successfully retrieved model information"},
-        status.HTTP_404_NOT_FOUND: {"description": "Repository or metadata not found"},
-    },
-)
-async def get_model_info(namespace: str, repo: str) -> RepositoryInfoModel:
-    """
-        Get comprehensive information about a model repository.
-
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-
-    Returns:
-            RepositoryInfoModel: Detailed information about the repository.
-
-        Raises:
-            HTTPException: If the repository or metadata is not found.
-    """
-    # Keep the legacy `/info` alias behavior identical to the canonical
-    # repository metadata endpoint used by Hugging Face clients.
-    return await get_repository(namespace, repo)

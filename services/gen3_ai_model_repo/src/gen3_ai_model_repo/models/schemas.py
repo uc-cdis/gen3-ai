@@ -79,13 +79,6 @@ class RevisionInfoModel(BaseModel):
     security_status: dict
 
 
-class RevisionListResponseModel(BaseModel):
-    """Response payload containing a list of revisions."""
-
-    repo: str
-    revisions: list[RevisionModel]
-
-
 class DeleteModelResponse(BaseModel):
     """Response payload for delete operations."""
 
@@ -133,21 +126,3 @@ class DirectUploadCompleteRequest(RevisionCreateRequest):
 
     upload_ids: list[str] = Field(default_factory=list)
     checksums_sha256: dict[str, str] = Field(default_factory=dict)
-
-
-class FileMetadataModel(BaseModel):
-    """Metadata describing a stored file."""
-
-    file_id: str
-    path: str
-    size: int
-    sha: str | None = None
-    etag: str | None = None
-    object_key: str
-
-
-class FileListResponseModel(BaseModel):
-    """Response payload containing a list of file metadata entries."""
-
-    repo: str
-    files: list[FileMetadataModel]

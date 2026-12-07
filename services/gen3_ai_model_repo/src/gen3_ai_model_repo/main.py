@@ -5,11 +5,13 @@ from importlib.metadata import version
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from gen3pyutils.observability.constants import UNKNOWN_LABEL_VALUE
 from starlette.responses import PlainTextResponse
 
 from common.auth import get_user_id
 from common.logging_setup import configure_logging
-from common.metrics import get_metrics_client
+from common.metrics import add_request_metrics_middleware, get_metrics_client
+from common.profiling import configure_profiling
 from common.telemetry import configure_tracing
 from gen3_ai_model_repo import config
 from gen3_ai_model_repo.config import logging
@@ -21,8 +23,6 @@ from gen3_ai_model_repo.storage.helpers import get_storage_provider
 
 API_REQUESTS_COUNTER = "gen3_ai_model_repo_api_requests"
 API_REQUESTS_COUNTER_DESCRIPTION = "API requests for Gen3 AI Model Repo."
-METRICS_PATH = "/metrics"
-UNMATCHED_PATH = "<unmatched>"
 
 
 class UploadBodyTooLargeError(Exception):
@@ -95,10 +95,10 @@ def get_app() -> FastAPI:
         lifespan=lifespan,
     )
     configure_logging()
-    configure_tracing(app, "gen3_ai_model_repo")
-    app.state.metrics = AiModelRepoServiceMetrics(metrics_client=get_metrics_client(app))
-
-    unrouted_paths = frozenset(path for path in (app.docs_url, app.redoc_url, app.openapi_url, METRICS_PATH) if path)
+    configure_profiling(config.DEPLOYMENT_SERVICE_NAME)
+    configure_tracing(app, config.DEPLOYMENT_SERVICE_NAME)
+    app.state.metrics = get_metrics_client(app)
+    app.state.service_metrics = AiModelRepoServiceMetrics(metrics_client=app.state.metrics)
 
     @app.middleware("http")
     async def middleware_limit_multipart_upload(request: Request, call_next):
@@ -112,9 +112,8 @@ def get_app() -> FastAPI:
         Returns:
                     The downstream response, or HTTP 413 for an oversized request.
         """
-        is_upload = request.method == "POST" and request.url.path.endswith("/upload")
         is_commit = request.method == "POST" and "/commit/" in request.url.path
-        if not (is_upload or is_commit):
+        if not is_commit:
             return await call_next(request)
 
         # Multipart framing and field headers are bounded overhead; content
@@ -122,7 +121,7 @@ def get_app() -> FastAPI:
         # Commit records are NDJSON and regular-file contents are base64.  The
         # generous framing allowance is still bounded and covers that encoding
         # overhead without making the receive wrapper an unbounded buffer.
-        wire_limit = config.MAX_UPLOAD_BYTES * 2 + 1024 * 1024 if is_commit else config.MAX_UPLOAD_BYTES + 1024 * 1024
+        wire_limit = config.MAX_UPLOAD_BYTES * 2 + 1024 * 1024
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > wire_limit:
             return PlainTextResponse("Upload exceeds the maximum allowed size", status_code=413)
@@ -135,59 +134,39 @@ def get_app() -> FastAPI:
             message = await original_receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > wire_limit and not is_commit:
+                if received > wire_limit:
                     raise UploadBodyTooLargeError
             return message
 
         request._receive = limited_receive
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except BaseExceptionGroup as exc:
+            # Starlette's BaseHTTPMiddleware wraps receive-side failures in an
+            # exception group, so the exception handler above cannot see the
+            # original sentinel directly.
+            if any(isinstance(error, UploadBodyTooLargeError) for error in exc.exceptions):
+                return PlainTextResponse("Upload exceeds the maximum allowed size", status_code=413)
+            raise
         if received > wire_limit:
             return PlainTextResponse("Upload exceeds the maximum allowed size", status_code=413)
         return response
 
     @app.middleware("http")
-    async def middleware_record_api_metric(request: Request, call_next):
+    async def middleware_refresh_repository_metrics(request: Request, call_next):
         """
-        Record an API interaction metric after handling a request.
-
-        Args:
-            request (Request): Incoming HTTP request.
-            call_next (Callable): ASGI middleware callback for the next handler.
+        Refresh repository gauges after mutating requests.
 
         Returns:
             Response: The downstream response.
         """
         response = await call_next(request)
-
         if request.method not in {"GET", "HEAD"}:
             try:
                 await update_metrics(app)
             except Exception:
                 # Metrics refresh must not change the result of a successful API mutation.
                 logging.exception("Failed to refresh model repository metrics")
-
-        path = _get_path_label_for_metrics(request, unrouted_paths)
-        if path in config.ENDPOINTS_WITHOUT_METRICS:
-            return response
-
-        metrics = getattr(app.state, "metrics", None)
-        if not metrics or not metrics.metrics_client:
-            return response
-
-        try:
-            user_id = await get_user_id(request=request)
-        except HTTPException:
-            user_id = "Unknown"
-
-        metrics.add_to_api_interaction_counter(
-            name=API_REQUESTS_COUNTER,
-            description=API_REQUESTS_COUNTER_DESCRIPTION,
-            method=request.method,
-            path=path,
-            status_code=response.status_code,
-            user_id=user_id,
-        )
-
         return response
 
     @app.exception_handler(UploadBodyTooLargeError)
@@ -209,6 +188,16 @@ def get_app() -> FastAPI:
     async def status():
         """Return the service liveness status for Kubernetes probes."""
         return {"status": "ok"}
+
+    add_request_metrics_middleware(
+        app,
+        app.state.metrics,
+        counter_name=API_REQUESTS_COUNTER,
+        counter_description=API_REQUESTS_COUNTER_DESCRIPTION,
+        excluded_paths=config.ENDPOINTS_WITHOUT_METRICS,
+        extra_label_names=("user_id",),
+        extra_labels=_user_id_label,
+    )
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
@@ -240,7 +229,7 @@ async def update_metrics(app: FastAPI) -> None:
     Args:
         app (FastAPI): App used by this operation.
     """
-    metrics = getattr(app.state, "metrics", None)
+    metrics = getattr(app.state, "service_metrics", None)
     if not metrics or not metrics.metrics_client or not metrics.metrics_client.enabled:
         return
 
@@ -250,17 +239,18 @@ async def update_metrics(app: FastAPI) -> None:
     metrics.add_stored_models_size_metric(total_size_bytes)
 
 
-def _get_path_label_for_metrics(request: Request, unrouted_paths: frozenset[str]) -> str:
-    """Return a bounded route label for the API request metric."""
-    template = getattr(request.scope.get("route"), "path", None)
-    if template:
-        return template
+async def _user_id_label(request: Request) -> dict[str, str]:
+    """
+    Return the user label used by shared request metrics.
 
-    for candidate in (request.url.path, request.scope.get("root_path", "")):
-        if candidate in unrouted_paths:
-            return candidate
-
-    return UNMATCHED_PATH
+    Returns:
+        dict[str, str]: The authenticated user ID or the shared unknown label.
+    """
+    try:
+        return {"user_id": await get_user_id(request=request)}
+    except HTTPException as exc:
+        logging.debug(f"Could not retrieve user_id. Error: '{exc}'. Setting the unknown metrics label")
+        return {"user_id": UNKNOWN_LABEL_VALUE}
 
 
 app = get_app()

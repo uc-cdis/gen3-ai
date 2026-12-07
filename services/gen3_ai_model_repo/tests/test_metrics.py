@@ -16,12 +16,12 @@ def test_served_request_is_counted_with_route_template(monkeypatch) -> None:
     monkeypatch.setattr(service_config, "DEBUG_SKIP_AUTH", False)
     client = TestClient(get_app())
 
-    response = client.get("/api/models/ns/repo/revisions")
+    response = client.get("/api/models")
     metrics = client.get("/metrics").text
 
     assert response.status_code == 401
     assert f"{COUNTER}{{" in metrics
-    assert 'path="/api/models/{namespace}/{repo}/revisions"' in metrics
+    assert 'path="/api/models"' in metrics
 
 
 def test_metrics_endpoint_does_not_count_itself() -> None:
@@ -63,15 +63,10 @@ def test_startup_metrics_exposes_repository_gauges(monkeypatch) -> None:
     assert "gen3_ai_model_repo_total_size_bytes{" in body and 'service="gen3_ai_model_repo"} 4096.0' in body
 
 
-def test_disabled_metrics_do_not_raise_or_record_api_interactions(monkeypatch) -> None:
+def test_disabled_metrics_do_not_raise_or_record_api_interactions() -> None:
     """The API remains usable when the metrics client is disabled."""
     app = get_app()
-    app.state.metrics.metrics_client.enabled = False
-    monkeypatch.setattr(
-        app.state.metrics,
-        "add_to_api_interaction_counter",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("counter called while disabled")),
-    )
+    app.state.metrics.enabled = False
     client = TestClient(app)
 
     response = client.get("/_status")
