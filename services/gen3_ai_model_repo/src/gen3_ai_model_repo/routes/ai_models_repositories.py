@@ -5,6 +5,7 @@ from copy import deepcopy
 from fastapi import Depends, HTTPException, Query, Request
 from starlette import status
 
+from common.auth import authorize_request
 from gen3_ai_model_repo import config
 from gen3_ai_model_repo.auth import AuthorizedRouter, get_allowed_repository_paths, verify_authorization
 from gen3_ai_model_repo.config import logging
@@ -89,8 +90,6 @@ async def create_huggingface_repository(
     # The router dependency can only authorize path parameters.  This Hub
     # endpoint names its target in JSON, so authorize the resolved resource
     # before checking or mutating repository state.
-    from common.auth import authorize_request
-
     await authorize_request(
         authz_resources=[f"/ai_model_repo/{namespace}/{repo}"],
         authz_service_name=config.AUTHZ_SERVICE_NAME,
@@ -141,8 +140,6 @@ async def delete_huggingface_repository(
         validate_key_component(repo, "repo")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    from common.auth import authorize_request
-
     await authorize_request(
         authz_resources=[f"/ai_model_repo/{namespace}/{repo}"],
         authz_service_name=config.AUTHZ_SERVICE_NAME,

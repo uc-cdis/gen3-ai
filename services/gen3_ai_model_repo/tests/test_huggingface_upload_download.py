@@ -100,6 +100,9 @@ def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
 
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         with httpx.Client(base_url=endpoint, headers=headers, follow_redirects=False) as client:
+            revision_response = client.get(f"/api/models/{namespace}/{repo_id.split('/', 1)[1]}/revision/main")
+            assert revision_response.status_code == 200, revision_response.text
+            assert revision_response.json()["sha"] == info.sha
             for filename, content in expected.items():
                 expected_etag = hashlib.sha256(content).hexdigest()
                 resolve_path = f"/{namespace}/{repo_id.split('/', 1)[1]}/resolve/main/{filename}"

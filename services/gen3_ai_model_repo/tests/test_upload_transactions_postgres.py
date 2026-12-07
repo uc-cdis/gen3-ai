@@ -436,7 +436,7 @@ async def test_two_reservations_compete_for_last_capacity(pg_connection, monkeyp
 
     monkeypatch.setattr(
         upload_intents.config,
-        "DIRECT_UPLOAD_QUOTA_BYTES",
+        "IN_FLIGHT_UPLOAD_RESERVED_BYTES",
         2,
     )
     monkeypatch.setattr(
@@ -452,7 +452,7 @@ async def test_two_reservations_compete_for_last_capacity(pg_connection, monkeyp
             await reserve_upload(namespace, repo, "main", str(index), f"{namespace}/{index}", "b" * 64, 2)
             return True
         except ValueError as error:
-            assert str(error) == "direct upload quota exhausted"
+            assert str(error) == "in-flight upload reservation limit exhausted"
             return False
 
     results = await asyncio.gather(reserve(1), reserve(2))

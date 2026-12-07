@@ -160,7 +160,7 @@ async def _cleanup_uploaded_objects(provider, uploaded_objects: list[str]) -> No
     description=(
         "Accept a SHA-256 LFS upload batch request and return basic-transfer "
         "upload and verification actions. Each object is bounded by the service "
-        "size and quota limits, backed by a durable upload intent, and must pass "
+        "size and in-flight reservation limits, backed by a durable upload intent, and must pass "
         "checksum and size validation before it can be committed. Only model "
         "repositories and the legacy basic LFS transfer are supported; Xet and "
         "other LFS transfers are not provided."
@@ -606,11 +606,11 @@ async def complete_upload(
 )
 async def preupload_huggingface_files(namespace: str, repo: str, revision: str, request: Request) -> dict:
     """
-        Select regular upload mode for Hugging Face commit operations.
+        Select regular or LFS upload mode for Hugging Face commit operations.
 
-        The regular commit path keeps the service's atomic database completion
-        guarantees. LFS is not advertised here until a storage-backed LFS batch
-        implementation is available.
+        Files at or above ``HF_LFS_THRESHOLD_BYTES`` use the durable LFS upload
+        flow; smaller files use bounded inline regular uploads. This endpoint
+        does not make files visible until the corresponding commit operation.
 
         Args:
         namespace (str): Namespace used by this operation.
@@ -663,7 +663,8 @@ async def preupload_huggingface_files(namespace: str, repo: str, revision: str, 
     description=(
         "Apply newline-delimited JSON file, LFS-file, and deletion operations "
         "atomically to a model revision. Regular uploads use bounded service "
-        "storage and LFS files must reference validated durable upload intents; "
+        "storage; files at or above the LFS threshold must reference validated "
+        "durable upload intents; "
         "existing repository contents remain unchanged if validation or commit "
         "fails. Repository authorization, quotas, checksums, and size limits "
         "apply. Xet commit operations are not supported."
@@ -672,7 +673,11 @@ async def preupload_huggingface_files(namespace: str, repo: str, revision: str, 
 )
 async def commit_huggingface_files(namespace: str, repo: str, revision: str, request: Request) -> dict[str, str | None]:
     """
-        Apply regular-file Hugging Face commit operations atomically.
+        Apply regular and LFS Hugging Face commit operations atomically.
+
+        Inline files below ``HF_LFS_THRESHOLD_BYTES`` are decoded and staged;
+        larger files must use a validated LFS intent. The resulting revision
+        contains the complete resulting file tree, including retained files.
 
         Args:
         namespace (str): Namespace used by this operation.
@@ -684,7 +689,7 @@ async def commit_huggingface_files(namespace: str, repo: str, revision: str, req
             dict[str, str | None]: Commit metadata expected by the Hub client.
 
         Raises:
-            HTTPException: If the commit is invalid or uses unsupported LFS operations.
+            HTTPException: If the commit is invalid or uses an unsupported operation.
     """
     _validate_request_components(namespace, repo, revision)
     raw_lines: list[bytes] = []
@@ -707,6 +712,8 @@ async def commit_huggingface_files(namespace: str, repo: str, revision: str, req
     operations = [
         record for record in records if record.get("key") in {"file", "lfsFile", "deletedFile", "deletedFolder"}
     ]
+    if len(operations) > config.MAX_UPLOAD_FILES:
+        raise HTTPException(status_code=413, detail="Too many files in commit")
     if not await db_model_exists(namespace, repo):
         raise HTTPException(status_code=404, detail="Repository not found")
 
@@ -721,12 +728,21 @@ async def commit_huggingface_files(namespace: str, repo: str, revision: str, req
         if record["key"] == "file":
             if value.get("encoding") != "base64":
                 raise HTTPException(status_code=422, detail="Regular commit files must use base64 encoding")
+            encoded = value.get("content")
+            if not isinstance(encoded, str):
+                raise HTTPException(status_code=422, detail="Invalid base64 commit content")
+            if len(encoded) >= (config.HF_LFS_THRESHOLD_BYTES * 4 + 2) // 3:
+                raise HTTPException(status_code=422, detail="Files at or above the LFS threshold must use LFS")
             try:
-                content = base64.b64decode(value["content"], validate=True)
+                content = base64.b64decode(encoded, validate=True)
             except (KeyError, ValueError, TypeError) as exc:
                 raise HTTPException(status_code=422, detail="Invalid base64 commit content") from exc
+            if len(content) >= config.HF_LFS_THRESHOLD_BYTES:
+                raise HTTPException(status_code=422, detail="Files at or above the LFS threshold must use LFS")
             if len(content) > config.DIRECT_UPLOAD_MAX_FILE_BYTES:
                 raise HTTPException(status_code=413, detail=f"Uploaded object is too large: {path}")
+            if sum(len(item) for _, item in additions) + len(content) > config.MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Total inline commit size exceeds the maximum allowed size")
             additions.append((path, content))
         elif record["key"] == "lfsFile":
             oid = value.get("oid")
@@ -739,28 +755,30 @@ async def commit_huggingface_files(namespace: str, repo: str, revision: str, req
 
     provider = get_storage_provider()
     staged: list[tuple[str, str, bytes, str]] = []
+    owned_staged_objects: list[str] = []
     staged_sizes: dict[str, int] = {}
-    for path, content in additions:
-        object_key = _build_object_key(namespace, repo, revision, f"{uuid4()}/{path}")
-        await provider.upload_stream(io.BytesIO(content), object_key)
-        staged.append((path, object_key, content, hashlib.sha256(content).hexdigest()))
-        staged_sizes[path] = len(content)
     lfs_intent_ids: list[UUID] = []
-    for path, oid, size in lfs_additions:
-        intent = await get_active_intent_by_checksum(namespace, repo, revision, oid)
-        if not intent:
-            raise HTTPException(status_code=422, detail=f"No active LFS upload for {path}")
-        metadata = await provider.get_file_metadata(intent["object_key"])
-        if int(metadata.get("size", -1)) != size or size != int(intent["reserved_bytes"]):
-            raise HTTPException(status_code=422, detail=f"LFS object size mismatch: {path}")
-        if metadata.get("checksum_sha256") and metadata["checksum_sha256"] != oid:
-            raise HTTPException(status_code=422, detail=f"LFS object checksum mismatch: {path}")
-        staged.append((path, intent["object_key"], b"", oid))
-        staged_sizes[path] = size
-        lfs_intent_ids.append(intent["id"])
-
     old_keys: list[str] = []
     try:
+        # Validate every reusable LFS object before creating any attempt-owned object.
+        for path, oid, size in lfs_additions:
+            intent = await get_active_intent_by_checksum(namespace, repo, revision, oid)
+            if not intent:
+                raise HTTPException(status_code=422, detail=f"No active LFS upload for {path}")
+            metadata = await provider.get_file_metadata(intent["object_key"])
+            if int(metadata.get("size", -1)) != size or size != int(intent["reserved_bytes"]):
+                raise HTTPException(status_code=422, detail=f"LFS object size mismatch: {path}")
+            if metadata.get("checksum_sha256") and metadata["checksum_sha256"] != oid:
+                raise HTTPException(status_code=422, detail=f"LFS object checksum mismatch: {path}")
+            staged.append((path, intent["object_key"], b"", oid))
+            staged_sizes[path] = size
+            lfs_intent_ids.append(intent["id"])
+        for path, content in additions:
+            object_key = _build_object_key(namespace, repo, revision, f"{uuid4()}/{path}")
+            await provider.upload_stream(io.BytesIO(content), object_key)
+            owned_staged_objects.append(object_key)
+            staged.append((path, object_key, content, hashlib.sha256(content).hexdigest()))
+            staged_sizes[path] = len(content)
         commit_oid, old_keys = await (await get_model_repo_dal(get_db_pool)).commit_huggingface_revision(
             namespace,
             repo,
@@ -770,7 +788,7 @@ async def commit_huggingface_files(namespace: str, repo: str, revision: str, req
             lfs_intent_ids,
         )
     except Exception:
-        for _, object_key, _, _ in staged:
+        for object_key in owned_staged_objects:
             await provider.delete_file(object_key)
         raise
 

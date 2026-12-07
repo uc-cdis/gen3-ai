@@ -39,11 +39,12 @@ def test_huggingface_metadata_and_resolve_aliases_are_registered():
     assert "/api/models/{namespace}/{repo}/resolve/{rev}/{path}" in paths
     assert "/{namespace}/{repo}/resolve/{rev}/{path}" in paths
     assert "/api/models/{namespace}/{repo}/revision/{revision}" in paths
-    assert "/api/models/{namespace}/{repo}/revisions/{revision}" in paths
+    assert "get" not in paths["/api/models/{namespace}/{repo}/revisions/{revision}"]
+    assert "delete" in paths["/api/models/{namespace}/{repo}/revisions/{revision}"]
 
 
-def test_revision_detail_aliases_return_identical_bodies(monkeypatch):
-    """The singular and plural revision detail aliases share one behavior."""
+def test_revision_detail_singular_route_returns_metadata(monkeypatch):
+    """The singular revision detail route returns revision metadata."""
     revision = {"id": 42, "revision": "main", "sha": "commit-sha", "etag": "etag"}
     monkeypatch.setattr(file_routes, "db_get_revision", lambda *args: _async_value(revision))
     monkeypatch.setattr(
@@ -57,14 +58,11 @@ def test_revision_detail_aliases_return_identical_bodies(monkeypatch):
     app.dependency_overrides[verify_authorization] = lambda: None
 
     response_a = TestClient(app).get("/api/models/ns/repo/revision/main")
-    response_b = TestClient(app).get("/api/models/ns/repo/revisions/main")
 
     assert response_a.status_code == 200
-    assert response_b.status_code == 200
     body_a = response_a.json()
-    body_b = response_b.json()
-    assert body_a["id"] == body_b["id"] == "ns/repo"
-    assert body_a["sha"] == body_b["sha"] == "commit-sha"
+    assert body_a["id"] == "ns/repo"
+    assert body_a["sha"] == "commit-sha"
     assert body_a["metadata"] == {
         "namespace": "ns",
         "repo": "repo",
@@ -211,7 +209,6 @@ def test_huggingface_create_repository_contract(monkeypatch):
 
 def test_huggingface_create_repository_denied_target_does_not_mutate(monkeypatch):
     """Service access without target create access returns 403 before mutation."""
-    import common.auth as common_auth
     import gen3_ai_model_repo.auth as service_auth
     import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
 
@@ -223,8 +220,8 @@ def test_huggingface_create_repository_denied_target_does_not_mutate(monkeypatch
         if authz_resources == ["/ai_model_repo/ns/denied"]:
             raise HTTPException(status_code=403, detail="denied")
 
-    monkeypatch.setattr(common_auth, "authorize_request", authorize)
     monkeypatch.setattr(service_auth, "authorize_request", authorize)
+    monkeypatch.setattr(repo_routes, "authorize_request", authorize)
     monkeypatch.setattr(
         repo_routes, "db_model_exists", lambda *args: (_ for _ in ()).throw(AssertionError("database called"))
     )

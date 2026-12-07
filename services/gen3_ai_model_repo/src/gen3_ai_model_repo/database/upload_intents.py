@@ -18,7 +18,7 @@ async def reserve_upload(
     intent_id: UUID | None = None,
 ) -> UUID:
     """
-        Reserve quota and persist an upload intent atomically.
+        Reserve in-flight upload bytes and persist an upload intent atomically.
 
         Args:
             namespace (str): Repository namespace.
@@ -33,7 +33,7 @@ async def reserve_upload(
     Returns:
             UUID: The durable upload intent identifier.
         Raises:
-            ValueError: If the active quota is exhausted.
+            ValueError: If the active in-flight reservation limit is exhausted.
     """
     intent_id = intent_id or uuid4()
     expires = datetime.now(UTC) + timedelta(seconds=config.DIRECT_UPLOAD_EXPIRY_SECONDS)
@@ -60,8 +60,8 @@ async def reserve_upload(
                 raise ValueError("maximum active direct upload intents reached")
             if requested_bytes > config.DIRECT_UPLOAD_MAX_FILE_BYTES:
                 raise ValueError("direct upload file exceeds maximum size")
-            if int(used or 0) + requested_bytes > config.DIRECT_UPLOAD_QUOTA_BYTES:
-                raise ValueError("direct upload quota exhausted")
+            if int(used or 0) + requested_bytes > config.IN_FLIGHT_UPLOAD_RESERVED_BYTES:
+                raise ValueError("in-flight upload reservation limit exhausted")
             await conn.execute(
                 """INSERT INTO model_upload_intents
                    (id, namespace, repo, revision_name, file_name, object_key, checksum_sha256,
@@ -108,20 +108,6 @@ async def get_upload_intents(intent_ids: list[UUID], namespace: str, repo: str, 
             revision,
             config.DIRECT_UPLOAD_MAX_INTENTS,
         )
-
-
-async def complete_upload_intents(intent_ids: list[UUID]) -> None:
-    """
-    Mark validated intents complete.
-
-    Args:
-        intent_ids (list[UUID]): Intent ids used by this operation.
-    """
-    if not intent_ids:
-        return
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("UPDATE model_upload_intents SET completed_at=NOW() WHERE id=ANY($1::uuid[])", intent_ids)
 
 
 async def get_active_intent_by_checksum(namespace: str, repo: str, revision: str, checksum_sha256: str):

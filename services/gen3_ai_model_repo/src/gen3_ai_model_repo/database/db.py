@@ -348,9 +348,22 @@ class DataAccessLayer:
                         "DELETE FROM model_files WHERE revision_id=$1 AND (file_path=$2 OR ($3::text IS NOT NULL AND file_path LIKE $3))"
                     )
                     await delete_stmt.fetch(revision["id"], path, pattern)
-                commit_oid = hashlib.sha256(
-                    b"".join(f"{path}:{sha}".encode() for path, _, _, sha in sorted(staged))
-                ).hexdigest()
+                # Hash the complete resulting tree, not only this request's additions.
+                # Length-prefixing makes path/SHA boundaries unambiguous and sorting
+                # makes identical trees produce stable identifiers.
+                tree_rows = await conn.fetch(
+                    "SELECT file_path, content_sha FROM model_files WHERE revision_id=$1 ORDER BY file_path",
+                    revision["id"],
+                )
+                tree_digest = hashlib.sha256()
+                for row in tree_rows:
+                    path_bytes = row["file_path"].encode()
+                    sha_bytes = row["content_sha"].encode()
+                    tree_digest.update(len(path_bytes).to_bytes(8, "big"))
+                    tree_digest.update(path_bytes)
+                    tree_digest.update(len(sha_bytes).to_bytes(8, "big"))
+                    tree_digest.update(sha_bytes)
+                commit_oid = tree_digest.hexdigest()
                 revision_stmt = await conn.prepare(
                     "UPDATE model_revisions SET revision_identifier=$1, updated_at=NOW() WHERE id=$2"
                 )

@@ -35,3 +35,16 @@ class TestOpenApiDocs(OpenApiDocsContract):
 
         assert model_operations
         assert all(operation.get("tags") == ["Models"] for operation in model_operations.values())
+
+    def test_tree_operations_do_not_advertise_expand(self) -> None:
+        """The HF tree endpoints expose only supported query parameters."""
+        document = self.get_app().openapi()
+        tree_operations = [
+            item["get"]
+            for path, item in document["paths"].items()
+            if path.startswith("/api/models/") and "/tree/" in path
+        ]
+
+        assert len(tree_operations) == 2
+        for operation in tree_operations:
+            assert "expand" not in {parameter["name"] for parameter in operation.get("parameters", [])}

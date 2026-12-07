@@ -50,17 +50,17 @@ class _Pool:
 
 @pytest.mark.asyncio
 async def test_direct_upload_quota_exhaustion(monkeypatch):
-    """A reservation cannot exceed the durable byte quota."""
+    """A reservation cannot exceed the active in-flight byte limit."""
     from gen3_ai_model_repo import config
     from gen3_ai_model_repo.database import upload_intents
 
-    conn = _Conn(used=config.DIRECT_UPLOAD_QUOTA_BYTES)
+    conn = _Conn(used=config.IN_FLIGHT_UPLOAD_RESERVED_BYTES)
 
     async def pool():
         return _Pool(conn)
 
     monkeypatch.setattr(upload_intents, "get_db_pool", pool)
-    with pytest.raises(ValueError, match="quota exhausted"):
+    with pytest.raises(ValueError, match="in-flight upload reservation limit exhausted"):
         await upload_intents.reserve_upload("ns", "repo", "main", "x", "ns/repo/main/x", "a" * 64, 1)
     assert not any("INSERT INTO" in query for query, _ in conn.args)
 

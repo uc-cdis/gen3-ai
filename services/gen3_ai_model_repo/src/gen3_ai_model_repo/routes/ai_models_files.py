@@ -64,7 +64,6 @@ async def list_repo_tree(
     rev: str,
     path: str = "",
     recursive: bool = Query(False),
-    expand: bool = Query(False),
 ) -> list[TreeEntryModel]:
     """
         List repository directory contents at a specific revision.
@@ -75,7 +74,6 @@ async def list_repo_tree(
         rev (str): Rev used by this operation.
         path (str): Path used by this operation.
         recursive (bool): Recursive used by this operation.
-        expand (bool): Expand used by this operation.
 
     Returns:
             list[TreeEntryModel]: A list of tree entry models for the directory contents.
@@ -122,12 +120,6 @@ async def list_repo_tree(
     return [TreeEntryModel(type=f["type"], oid=f.get("oid"), size=f["size"], path=f["path"]) for f in files]
 
 
-@ai_models_files_router.get(
-    "/api/models/{namespace}/{repo}/revisions/{revision}",
-    response_model=RevisionInfoModel,
-    summary="Get revision metadata",
-    description="Retrieve detailed metadata for a specific revision of a model repository including commit hash and ETag.",
-)
 @ai_models_files_router.get(
     "/api/models/{namespace}/{repo}/revision/{revision}",
     description="Retrieve metadata for a repository revision.",

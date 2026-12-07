@@ -114,16 +114,6 @@
               "default": false,
               "title": "Recursive"
             }
-          },
-          {
-            "name": "expand",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Expand"
-            }
           }
         ],
         "responses": {
@@ -218,16 +208,6 @@
               "default": false,
               "title": "Recursive"
             }
-          },
-          {
-            "name": "expand",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Expand"
-            }
           }
         ],
         "responses": {
@@ -311,138 +291,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RevisionInfoModel"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "User unauthenticated"
-          },
-          "403": {
-            "description": "User does not have access"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/models/{namespace}/{repo}/revisions/{revision}": {
-      "get": {
-        "tags": [
-          "Models"
-        ],
-        "summary": "Get revision metadata",
-        "description": "Retrieve detailed metadata for a specific revision of a model repository including commit hash and ETag.",
-        "operationId": "get_model_revision_api_models__namespace___repo__revisions__revision__get",
-        "parameters": [
-          {
-            "name": "namespace",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Namespace"
-            }
-          },
-          {
-            "name": "repo",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Repo"
-            }
-          },
-          {
-            "name": "revision",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Revision"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevisionInfoModel"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "User unauthenticated"
-          },
-          "403": {
-            "description": "User does not have access"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Models"
-        ],
-        "summary": "Delete a revision",
-        "description": "Delete a specific revision and all files tracked under it from the repository.",
-        "operationId": "delete_model_revision_api_models__namespace___repo__revisions__revision__delete",
-        "parameters": [
-          {
-            "name": "namespace",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Namespace"
-            }
-          },
-          {
-            "name": "repo",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Repo"
-            }
-          },
-          {
-            "name": "revision",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Revision"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevisionDeleteResponse"
                 }
               }
             }
@@ -937,6 +785,73 @@
             "schema": {
               "type": "string",
               "title": "File Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionDeleteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "User unauthenticated"
+          },
+          "403": {
+            "description": "User does not have access"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/models/{namespace}/{repo}/revisions/{revision}": {
+      "delete": {
+        "tags": [
+          "Models"
+        ],
+        "summary": "Delete a revision",
+        "description": "Delete a specific revision and all files tracked under it from the repository.",
+        "operationId": "delete_model_revision_api_models__namespace___repo__revisions__revision__delete",
+        "parameters": [
+          {
+            "name": "namespace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Namespace"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Repo"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Revision"
             }
           }
         ],
@@ -1628,7 +1543,7 @@
           "Models"
         ],
         "summary": "Negotiate a Hugging Face LFS upload",
-        "description": "Accept a SHA-256 LFS upload batch request and return basic-transfer upload and verification actions. Each object is bounded by the service size and quota limits, backed by a durable upload intent, and must pass checksum and size validation before it can be committed. Only model repositories and the legacy basic LFS transfer are supported; Xet and other LFS transfers are not provided.",
+        "description": "Accept a SHA-256 LFS upload batch request and return basic-transfer upload and verification actions. Each object is bounded by the service size and in-flight reservation limits, backed by a durable upload intent, and must pass checksum and size validation before it can be committed. Only model repositories and the legacy basic LFS transfer are supported; Xet and other LFS transfers are not provided.",
         "operationId": "lfs_batch__namespace___repo__git_info_lfs_objects_batch_post",
         "parameters": [
           {
@@ -1961,7 +1876,7 @@
           "Models"
         ],
         "summary": "Apply a Hugging Face commit",
-        "description": "Apply newline-delimited JSON file, LFS-file, and deletion operations atomically to a model revision. Regular uploads use bounded service storage and LFS files must reference validated durable upload intents; existing repository contents remain unchanged if validation or commit fails. Repository authorization, quotas, checksums, and size limits apply. Xet commit operations are not supported.",
+        "description": "Apply newline-delimited JSON file, LFS-file, and deletion operations atomically to a model revision. Regular uploads use bounded service storage; files at or above the LFS threshold must reference validated durable upload intents; existing repository contents remain unchanged if validation or commit fails. Repository authorization, quotas, checksums, and size limits apply. Xet commit operations are not supported.",
         "operationId": "commit_huggingface_files_api_models__namespace___repo__commit__revision__post",
         "parameters": [
           {
