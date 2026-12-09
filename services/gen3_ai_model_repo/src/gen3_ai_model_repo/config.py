@@ -36,6 +36,16 @@ DIRECT_UPLOAD_MAX_FILE_BYTES = int(starlette_config("DIRECT_UPLOAD_MAX_FILE_BYTE
 DIRECT_UPLOAD_MAX_INTENTS = int(starlette_config("DIRECT_UPLOAD_MAX_INTENTS", cast=int, default="100"))
 DIRECT_UPLOAD_EXPIRY_SECONDS = int(starlette_config("DIRECT_UPLOAD_EXPIRY_SECONDS", cast=int, default="3600"))
 HF_LFS_THRESHOLD_BYTES = int(starlette_config("HF_LFS_THRESHOLD_BYTES", cast=int, default="10485760"))
+COMMIT_MAX_WIRE_BYTES = int(starlette_config("COMMIT_MAX_WIRE_BYTES", cast=int, default="67108864"))
+COMMIT_MAX_RECORD_BYTES = int(
+    starlette_config(
+        "COMMIT_MAX_RECORD_BYTES",
+        cast=int,
+        # Leave room for JSON/NDJSON framing while accepting a valid regular
+        # file below the LFS threshold.
+        default=str((HF_LFS_THRESHOLD_BYTES * 4 + 2) // 3 + 4096),
+    )
+)
 
 DB_CONNECTION_STRING = starlette_config(
     "DB_CONNECTION_STRING",

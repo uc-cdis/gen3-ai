@@ -149,7 +149,6 @@ CREATE TABLE public.models (
     model_name text NOT NULL,
     description text,
     tags text[] DEFAULT '{}'::text[],
-    current_revision text DEFAULT 'main'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now()
 );
@@ -336,12 +335,6 @@ CREATE INDEX idx_models_created_at ON public.models USING btree (created_at);
 
 
 --
--- Name: idx_models_current_revision; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_models_current_revision ON public.models USING btree (current_revision);
-
-
 --
 -- Name: idx_models_namespace; Type: INDEX; Schema: public; Owner: -
 --

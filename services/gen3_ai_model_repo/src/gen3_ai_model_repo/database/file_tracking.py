@@ -13,8 +13,8 @@ async def get_storage_keys_for_repository(namespace: str, model_name: str) -> li
     Return distinct storage keys referenced by every repository revision.
 
     Args:
-        namespace (str): Namespace used by this operation.
-        model_name (str): Model name used by this operation.
+        namespace (str): Repository namespace.
+        model_name (str): Repository name whose referenced object keys are requested.
 
     Returns:
         list[str]: Distinct storage keys referenced by the repository.
@@ -37,9 +37,9 @@ async def get_storage_keys_for_revision(namespace: str, model_name: str, revisio
     Return storage keys referenced by one revision.
 
     Args:
-        namespace (str): Namespace used by this operation.
-        model_name (str): Model name used by this operation.
-        revision_name (str): Revision name used by this operation.
+        namespace (str): Repository namespace.
+        model_name (str): Repository name.
+        revision_name (str): Revision whose referenced object keys are requested.
 
     Returns:
         list[str]: Storage keys referenced by the revision.
@@ -64,7 +64,7 @@ async def storage_key_is_referenced(object_key: str) -> bool:
     Return whether any remaining database record references an object key.
 
     Args:
-        object_key (str): Object key used by this operation.
+        object_key (str): Storage key whose remaining file references are checked.
 
     Returns:
         bool: Whether the storage key is still referenced.
@@ -233,10 +233,10 @@ async def get_file_record(
     Return the metadata record for a single file in a revision, if present.
 
     Args:
-        namespace (str): Namespace used by this operation.
-        model_name (str): Model name used by this operation.
-        revision_name (str): Revision name used by this operation.
-        file_path (str): File path used by this operation.
+        namespace (str): Repository namespace.
+        model_name (str): Repository name.
+        revision_name (str): Revision containing the file.
+        file_path (str): Repository-relative file path.
 
     Returns:
         dict | None: The file record, if one exists.
@@ -286,10 +286,10 @@ async def delete_file(
         Delete a file record from a specific revision.
 
         Args:
-        namespace (str): Namespace used by this operation.
-        model_name (str): Model name used by this operation.
-        revision_name (str): Revision name used by this operation.
-        file_path (str): File path used by this operation.
+        namespace (str): Repository namespace.
+        model_name (str): Repository name.
+        revision_name (str): Revision containing the file.
+        file_path (str): Repository-relative file path to delete.
 
     Returns:
             bool: True if the file was successfully deleted, False otherwise.
@@ -326,9 +326,9 @@ async def delete_files_for_revision(
         Delete all file records for a revision.
 
         Args:
-        namespace (str): Namespace used by this operation.
-        model_name (str): Model name used by this operation.
-        revision_name (str): Revision name used by this operation.
+        namespace (str): Repository namespace.
+        model_name (str): Repository name.
+        revision_name (str): Revision whose tracked files are deleted.
 
     Returns:
             bool: True if files were successfully deleted, False otherwise.

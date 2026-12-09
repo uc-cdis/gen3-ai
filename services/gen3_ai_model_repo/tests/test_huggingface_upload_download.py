@@ -13,6 +13,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, cast
 from uuid import uuid4
 
 import huggingface_hub
@@ -22,8 +23,8 @@ import pytest
 def _client_settings() -> tuple[str, str | None, str]:
     """Return the endpoint, optional token, and namespace for the test run."""
     endpoint = os.environ["GEN3_AI_MODEL_REPO_TEST_URL"]
-    token = os.environ.get("HF_TOKEN") or os.environ.get("GEN3_AI_MODEL_REPO_TEST_TOKEN")
-    if not token and os.environ.get("DEBUG_SKIP_AUTH", "false").lower() != "true":
+    token = None
+    if os.environ.get("DEBUG_SKIP_AUTH", "false").lower() != "true":
         raise RuntimeError("HF tests require DEBUG_SKIP_AUTH=true when no token is configured")
     namespace = os.environ.get("GEN3_AI_MODEL_REPO_TEST_NAMESPACE", "hf-client-test")
     return endpoint.rstrip("/"), token, namespace
@@ -73,14 +74,14 @@ def _assert_snapshot(snapshot_dir: str, expected: dict[str, bytes]) -> None:
 def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
     """Exercise HfApi repository writes, metadata, replacement, deletion, and snapshots."""
     endpoint, token, namespace = _client_settings()
-    api = huggingface_hub.HfApi(endpoint=endpoint, token=token)
+    api = huggingface_hub.HfApi(endpoint=endpoint, token=False)
     repo_id = f"{namespace}/repo-{uuid4().hex}"
     source = tmp_path / "source"
     expected = _write_fixture_tree(source, b'{"hidden_size": 8}\n')
     created = False
 
     try:
-        repo_url = api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=False, token=token)
+        repo_url = api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=False, token=False)
         created = True
         assert repo_id in str(repo_url)
         api.upload_file(
@@ -88,11 +89,11 @@ def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
             path_in_repo="config.json",
             repo_id=repo_id,
             revision="main",
-            token=token,
+            token=False,
         )
-        api.upload_folder(repo_id=repo_id, folder_path=str(source), revision="main", token=token)
+        api.upload_folder(repo_id=repo_id, folder_path=str(source), revision="main", token=False)
 
-        info = api.model_info(repo_id, revision="main", files_metadata=True, token=token)
+        info = api.model_info(repo_id, revision="main", files_metadata=True, token=False)
         siblings = {sibling.rfilename: sibling for sibling in (info.siblings or [])}
         assert set(siblings) == set(expected)
         assert all((sibling.size or 0) > 0 for sibling in siblings.values())
@@ -123,7 +124,7 @@ def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
             revision="main",
             cache_dir=str(first_cache),
             endpoint=endpoint,
-            token=token,
+            token=False,
             force_download=True,
         )
         _assert_snapshot(first_snapshot, expected)
@@ -135,7 +136,7 @@ def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
                         revision="main",
                         cache_dir=str(tmp_path / f"cache-concurrent-{index}"),
                         endpoint=endpoint,
-                        token=token,
+                        token=False,
                         force_download=True,
                     ),
                     range(2),
@@ -152,14 +153,14 @@ def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
             path_in_repo="config.json",
             repo_id=repo_id,
             revision="main",
-            token=token,
+            token=False,
         )
         api.delete_file(
             path_in_repo="tokenizer_config.json",
             repo_id=repo_id,
             revision="main",
             commit_message="remove tokenizer config",
-            token=token,
+            token=False,
         )
         expected["config.json"] = replacement
         del expected["tokenizer_config.json"]
@@ -170,7 +171,7 @@ def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
             revision="main",
             cache_dir=str(second_cache),
             endpoint=endpoint,
-            token=token,
+            token=False,
             force_download=True,
         )
         _assert_snapshot(second_snapshot, expected)
@@ -178,12 +179,124 @@ def test_huggingface_upload_download_round_trip(tmp_path: Path) -> None:
         if created:
             original_error = sys.exc_info()[0]
             try:
-                api.delete_repo(repo_id=repo_id, repo_type="model", token=token)
+                api.delete_repo(repo_id=repo_id, repo_type="model", token=False)
             except BaseException as cleanup_error:
                 if original_error is not None:
                     print(f"repository cleanup failed for {repo_id}: {cleanup_error}", file=sys.stderr)
                 else:
                     raise AssertionError(f"repository cleanup failed for {repo_id}") from cleanup_error
+
+
+@pytest.mark.integration
+def test_hf_same_cache_replacement_and_deletion_refreshes_snapshot(tmp_path: Path) -> None:
+    """A same-cache snapshot follows replacement/deletion without stale files."""
+    endpoint, token, namespace = _client_settings()
+    api = huggingface_hub.HfApi(endpoint=endpoint, token=False)
+    repo_id = f"{namespace}/same-cache-{uuid4().hex}"
+    source = tmp_path / "same-cache-source"
+    source.mkdir()
+    (source / "keep.txt").write_bytes(b"keep")
+    (source / "replace.txt").write_bytes(b"before")
+    (source / "remove.txt").write_bytes(b"remove")
+    cache = tmp_path / "same-cache"
+    created = False
+    try:
+        api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=False, token=False)
+        created = True
+        api.upload_folder(repo_id=repo_id, folder_path=str(source), revision="main", token=False)
+        first_info = api.model_info(repo_id, revision="main", token=False)
+        first_snapshot = huggingface_hub.snapshot_download(
+            repo_id=repo_id, revision="main", cache_dir=str(cache), endpoint=endpoint, token=False
+        )
+        first_expected = {"keep.txt": b"keep", "replace.txt": b"before", "remove.txt": b"remove"}
+        _assert_snapshot(first_snapshot, first_expected)
+        original_snapshot = {path: (Path(first_snapshot) / path).read_bytes() for path in first_expected}
+
+        replacement = tmp_path / "replacement.txt"
+        replacement.write_bytes(b"after")
+        api.upload_file(
+            path_or_fileobj=str(replacement), path_in_repo="replace.txt", repo_id=repo_id, revision="main", token=False
+        )
+        api.delete_file(path_in_repo="remove.txt", repo_id=repo_id, revision="main", token=False)
+        second_info = api.model_info(repo_id, revision="main", token=False)
+        second_snapshot = huggingface_hub.snapshot_download(
+            repo_id=repo_id, revision="main", cache_dir=str(cache), endpoint=endpoint, token=False
+        )
+        _assert_snapshot(second_snapshot, {"keep.txt": b"keep", "replace.txt": b"after"})
+        assert second_info.sha != first_info.sha
+        assert {path: (Path(first_snapshot) / path).read_bytes() for path in first_expected} == original_snapshot
+    finally:
+        if created:
+            api.delete_repo(repo_id=repo_id, repo_type="model", token=False)
+
+
+@pytest.mark.integration
+def test_huggingface_non_default_revision_metadata_and_snapshot(tmp_path: Path) -> None:
+    """Verify real HfApi revision requests use the named revision route."""
+    endpoint, token, namespace = _client_settings()
+    api = huggingface_hub.HfApi(endpoint=endpoint, token=False)
+    repo_id = f"{namespace}/revision-{uuid4().hex}"
+    revision = "release"
+    content = b"non-default-revision-bytes\n"
+    source = tmp_path / "revision.txt"
+    source.write_bytes(content)
+    session = cast(Any, huggingface_hub.utils.get_session())
+    seen_paths: list[str] = []
+
+    def capture(request):
+        seen_paths.append(request.url.path)
+
+    session.event_hooks.setdefault("request", []).append(capture)
+    created = False
+    try:
+        api.create_repo(repo_id=repo_id, repo_type="model", token=False)
+        created = True
+        api.upload_file(
+            path_or_fileobj=str(source),
+            path_in_repo="revision.txt",
+            repo_id=repo_id,
+            revision=revision,
+            token=False,
+        )
+        info = api.model_info(repo_id, revision=revision, token=False)
+        assert info.sha
+        snapshot = huggingface_hub.snapshot_download(
+            repo_id=repo_id,
+            revision=revision,
+            cache_dir=str(tmp_path / "revision-cache"),
+            endpoint=endpoint,
+            token=False,
+        )
+        _assert_snapshot(snapshot, {"revision.txt": content})
+        assert f"/api/models/{repo_id}/revision/{revision}" in seen_paths
+        assert any(path.endswith(f"/{repo_id}/resolve/{info.sha}/revision.txt") for path in seen_paths)
+    finally:
+        session.event_hooks["request"].remove(capture)
+        if created:
+            api.delete_repo(repo_id=repo_id, repo_type="model", token=False)
+
+
+@pytest.mark.integration
+def test_hf_list_models_search_limit_and_model_info_parsing(tmp_path: Path) -> None:
+    """Exercise the real list-models contract with search and a result limit."""
+    del tmp_path
+    endpoint, token, namespace = _client_settings()
+    api = huggingface_hub.HfApi(endpoint=endpoint, token=False)
+    prefix = f"list-{uuid4().hex}"
+    repo_ids = [f"{namespace}/{prefix}-{index}" for index in range(2)]
+    created: list[str] = []
+    try:
+        for repo_id in repo_ids:
+            api.create_repo(repo_id=repo_id, repo_type="model", token=False)
+            created.append(repo_id)
+        models = list(api.list_models(search=prefix, limit=1, token=False))
+        assert len(models) == 1
+        assert isinstance(models[0], huggingface_hub.hf_api.ModelInfo)
+        assert models[0].id in repo_ids
+        assert models[0].id.startswith(f"{namespace}/{prefix}-")
+    finally:
+        for repo_id in created:
+            api.delete_repo(repo_id=repo_id, repo_type="model", token=False)
 
 
 @pytest.mark.integration
@@ -193,7 +306,7 @@ def test_hf_cli_upload_and_download_round_trip(tmp_path: Path) -> None:
     hf = shutil.which("hf")
     if not hf:
         raise RuntimeError("the hf executable is required by the default Model Repo test workflow")
-    api = huggingface_hub.HfApi(endpoint=endpoint, token=token)
+    api = huggingface_hub.HfApi(endpoint=endpoint, token=False)
     repo_id = f"{namespace}/cli-{uuid4().hex}"
     source = tmp_path / "cli-source"
     expected = _write_fixture_tree(source, b'{"cli": true}\n')
@@ -201,10 +314,11 @@ def test_hf_cli_upload_and_download_round_trip(tmp_path: Path) -> None:
     child_env = os.environ.copy()
     child_env["HF_ENDPOINT"] = endpoint
     if token:
-        child_env["HF_TOKEN"] = token
+        child_env.pop("HF_TOKEN", None)
+        child_env.pop("HUGGINGFACE_HUB_TOKEN", None)
 
     try:
-        api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=False, token=token)
+        api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=False, token=False)
         created = True
         upload = subprocess.run(
             [hf, "upload", repo_id, str(source), "--repo-type", "model", "--revision", "main"],
@@ -237,7 +351,7 @@ def test_hf_cli_upload_and_download_round_trip(tmp_path: Path) -> None:
         if created:
             original_error = sys.exc_info()[0]
             try:
-                api.delete_repo(repo_id=repo_id, repo_type="model", token=token)
+                api.delete_repo(repo_id=repo_id, repo_type="model", token=False)
             except BaseException as cleanup_error:
                 if original_error is not None:
                     print(f"repository cleanup failed for {repo_id}: {cleanup_error}", file=sys.stderr)

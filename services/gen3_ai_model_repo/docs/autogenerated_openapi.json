@@ -472,73 +472,6 @@
         }
       }
     },
-    "/api/models/{namespace}/{repo}/revisions/{revision}": {
-      "delete": {
-        "tags": [
-          "Models"
-        ],
-        "summary": "Delete a revision",
-        "description": "Delete a specific revision and all files tracked under it from the repository.",
-        "operationId": "delete_model_revision_api_models__namespace___repo__revisions__revision__delete",
-        "parameters": [
-          {
-            "name": "namespace",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Namespace"
-            }
-          },
-          {
-            "name": "repo",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Repo"
-            }
-          },
-          {
-            "name": "revision",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Revision"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevisionDeleteResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "User unauthenticated"
-          },
-          "403": {
-            "description": "User does not have access"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/repos/create": {
       "post": {
         "tags": [
@@ -644,45 +577,10 @@
         "tags": [
           "Models"
         ],
-        "summary": "List all model repositories",
-        "description": "Retrieve a list of all available model repositories with basic metadata.",
+        "summary": "List model repositories",
+        "description": "List model repositories using the Hugging Face Hub API contract.",
         "operationId": "list_models_route_api_models_get",
         "parameters": [
-          {
-            "name": "namespace",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Namespace"
-            }
-          },
-          {
-            "name": "tags",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Tags"
-            }
-          },
           {
             "name": "search",
             "in": "query",
@@ -701,36 +599,35 @@
             }
           },
           {
-            "name": "page",
+            "name": "limit",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 1,
-              "title": "Page"
-            }
-          },
-          {
-            "name": "page_size",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 1000,
-              "minimum": 1,
-              "default": 100,
-              "title": "Page Size"
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 1000,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Successfully retrieved repository list",
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PaginatedRepositoryResponse"
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryModel"
+                  },
+                  "title": "Response List Models Route Api Models Get"
                 }
               }
             }
@@ -1131,55 +1028,6 @@
         "title": "HuggingFaceDeleteRepositoryRequest",
         "description": "Request payload used by ``HfApi.delete_repo``."
       },
-      "PaginatedRepositoryResponse": {
-        "properties": {
-          "models": {
-            "items": {
-              "$ref": "#/components/schemas/RepositoryModel"
-            },
-            "type": "array",
-            "title": "Models"
-          },
-          "page": {
-            "type": "integer",
-            "title": "Page"
-          },
-          "page_size": {
-            "type": "integer",
-            "title": "Page Size"
-          },
-          "next_page": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Page"
-          },
-          "prev_page": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prev Page"
-          }
-        },
-        "type": "object",
-        "required": [
-          "models",
-          "page",
-          "page_size"
-        ],
-        "title": "PaginatedRepositoryResponse",
-        "description": "A page of model repositories."
-      },
       "RepositoryInfoModel": {
         "properties": {
           "id": {
@@ -1215,11 +1063,6 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/RepositoryMetadataModel"
-          },
-          "security_status": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Security Status"
           }
         },
         "type": "object",
@@ -1229,8 +1072,7 @@
           "etag",
           "size",
           "files",
-          "metadata",
-          "security_status"
+          "metadata"
         ],
         "title": "RepositoryInfoModel",
         "description": "Detailed repository information returned by the API."
@@ -1322,30 +1164,6 @@
         "title": "RepositoryModel",
         "description": "Repository information returned by the API."
       },
-      "RevisionDeleteResponse": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "repo": {
-            "type": "string",
-            "title": "Repo"
-          },
-          "revision": {
-            "type": "string",
-            "title": "Revision"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status",
-          "repo",
-          "revision"
-        ],
-        "title": "RevisionDeleteResponse",
-        "description": "Response payload for revision deletion."
-      },
       "RevisionInfoModel": {
         "properties": {
           "id": {
@@ -1381,11 +1199,6 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/RepositoryMetadataModel"
-          },
-          "security_status": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Security Status"
           }
         },
         "type": "object",
@@ -1395,8 +1208,7 @@
           "etag",
           "size",
           "files",
-          "metadata",
-          "security_status"
+          "metadata"
         ],
         "title": "RevisionInfoModel",
         "description": "Hugging Face-compatible metadata for one repository revision."

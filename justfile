@@ -229,7 +229,7 @@ snyk SERVICE="all": _check_dependencies
 
 # Run unit tests for service(s)
 [group('basic')]
-test SERVICE="all": _check_dependencies
+test SERVICE="all" *ARGS: _check_dependencies
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "{{SERVICE}}" = "all" ]; then
@@ -252,11 +252,7 @@ test SERVICE="all": _check_dependencies
         if [ ! -d "$TARGET" ] && [ -d "services/{{SERVICE}}" ]; then TARGET="services/{{SERVICE}}"; fi
 
         print_header "just test:" "testing" "$TARGET" "..."
-        if [ "{{SERVICE}}" = "gen3_ai_model_repo" ]; then
-            scripts/run_model_repo_tests.bash "$TARGET"
-        else
-            cd "$TARGET" && uv run pytest --color=yes -n auto . -vv
-        fi
+        cd "$TARGET" && uv run pytest --color=yes -n auto . -vv {{ARGS}}
     fi
 
 # Load empty database with latest version of schema

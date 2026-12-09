@@ -16,12 +16,12 @@ def test_served_request_is_counted_with_route_template(monkeypatch) -> None:
     monkeypatch.setattr(service_config, "DEBUG_SKIP_AUTH", False)
     client = TestClient(get_app())
 
-    response = client.get("/api/models")
+    response = client.get("/api/models/ns/repo")
     metrics = client.get("/metrics").text
 
     assert response.status_code == 401
     assert f"{COUNTER}{{" in metrics
-    assert 'path="/api/models"' in metrics
+    assert 'path="/api/models/{namespace}/{repo}"' in metrics
 
 
 def test_metrics_endpoint_does_not_count_itself() -> None:

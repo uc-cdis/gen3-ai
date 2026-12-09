@@ -36,7 +36,7 @@ class LocalStorageProvider(StorageProvider):
         Return a validated path for an authorized local-file response.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key of the object to resolve.
 
         Returns:
             dict: Object metadata including size and modification time.
@@ -55,8 +55,8 @@ class LocalStorageProvider(StorageProvider):
         Upload a data stream to the local storage root.
 
         Args:
-            stream (Any): Stream used by this operation.
-            object_key (str): Object key used by this operation.
+            stream (Any): Binary stream containing the object bytes.
+            object_key (str): Destination storage key.
 
         """
         destination = self._resolve_object_path(object_key)
@@ -72,9 +72,9 @@ class LocalStorageProvider(StorageProvider):
         Download a stored object to a local path.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key of the object to download.
 
-            local_path (str): Local path used by this operation.
+            local_path (str): Destination filesystem path.
         """
         source = self._resolve_object_path(object_key)
         await asyncio.to_thread(shutil.copyfile, source, local_path)
@@ -87,7 +87,7 @@ class LocalStorageProvider(StorageProvider):
                 List files stored under a prefix.
 
                 Args:
-            prefix (str): Prefix used by this operation.
+            prefix (str): Storage-key prefix to enumerate.
 
         Returns:
                     list[str]: List of object keys under the prefix.
@@ -107,7 +107,7 @@ class LocalStorageProvider(StorageProvider):
         Return whether an object exists in local storage.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key whose existence is checked.
 
         Returns:
             bool: Whether the object exists.
@@ -122,7 +122,7 @@ class LocalStorageProvider(StorageProvider):
         Delete a stored object from local storage.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key to delete.
         """
         target = self._resolve_object_path(object_key)
         if target.exists():
@@ -136,7 +136,7 @@ class LocalStorageProvider(StorageProvider):
         Delete all stored objects beneath a prefix.
 
         Args:
-            prefix (str): Prefix used by this operation.
+            prefix (str): Storage-key prefix whose objects are deleted.
         """
         base = self._resolve_object_path(prefix)
         if not base.exists():
@@ -157,8 +157,8 @@ class LocalStorageProvider(StorageProvider):
         Local storage cannot generate URLs for filesystem objects.
 
         Args:
-            object_key (str): Object key used by this operation.
-            expiry_seconds (int): Expiry seconds used by this operation.
+            object_key (str): Storage key authorized by the URL.
+            expiry_seconds (int): URL validity period in seconds.
         """
         del object_key, expiry_seconds
         raise NotImplementedError("Signed URLs are not supported by local storage; use get_file_path")
@@ -173,9 +173,9 @@ class LocalStorageProvider(StorageProvider):
                 Generate an upload URL for an object in local storage.
 
                 Args:
-            object_key (str): Object key used by this operation.
-            expiry_seconds (int): Expiry seconds used by this operation.
-            checksum_sha256 (str | None): Checksum sha256 used by this operation.
+            object_key (str): Destination storage key.
+            expiry_seconds (int): URL validity period in seconds.
+            checksum_sha256 (str | None): Optional SHA-256 checksum required by the upload.
 
         Raises:
                     NotImplementedError: Direct uploads are unavailable for local storage.
@@ -191,7 +191,7 @@ class LocalStorageProvider(StorageProvider):
         Return file metadata for an object in local storage.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key whose metadata is returned.
 
         Returns:
             dict: Object metadata including size and modification time.

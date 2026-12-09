@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
         Handles startup and shutdown of the application.
 
     Args:
-        app (FastAPI): App used by this operation.
+        app (FastAPI): Application whose startup and shutdown resources are managed.
     """
     logging.info("Starting up Gen3 AI Model Repository Service")
 
@@ -106,8 +106,8 @@ def get_app() -> FastAPI:
                 Reject oversized multipart uploads before FastAPI parses form fields.
 
                 Args:
-            request (Request): Request used by this operation.
-            call_next (Any): Call next used by this operation.
+            request (Request): Incoming request whose commit body is size-limited.
+            call_next (Any): Callable that invokes the next middleware or route handler.
 
         Returns:
                     The downstream response, or HTTP 413 for an oversized request.
@@ -121,7 +121,7 @@ def get_app() -> FastAPI:
         # Commit records are NDJSON and regular-file contents are base64.  The
         # generous framing allowance is still bounded and covers that encoding
         # overhead without making the receive wrapper an unbounded buffer.
-        wire_limit = config.MAX_UPLOAD_BYTES * 2 + 1024 * 1024
+        wire_limit = config.COMMIT_MAX_WIRE_BYTES
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > wire_limit:
             return PlainTextResponse("Upload exceeds the maximum allowed size", status_code=413)
@@ -157,6 +157,10 @@ def get_app() -> FastAPI:
         """
         Refresh repository gauges after mutating requests.
 
+        Args:
+            request (Request): Incoming HTTP request.
+            call_next (Any): Callable that invokes the downstream middleware or handler.
+
         Returns:
             Response: The downstream response.
         """
@@ -175,8 +179,8 @@ def get_app() -> FastAPI:
         Return a stable 413 response for chunked oversized uploads.
 
         Args:
-            request (Request): Request used by this operation.
-            exc (UploadBodyTooLargeError): Exc used by this operation.
+            request (Request): Request that exceeded the configured wire-size limit.
+            exc (UploadBodyTooLargeError): Size-limit exception raised by the receive wrapper.
 
         Returns:
             PlainTextResponse: HTTP 413 response for an oversized body.
@@ -227,7 +231,7 @@ async def update_metrics(app: FastAPI) -> None:
     Refresh repository gauges from the database after startup or mutations.
 
     Args:
-        app (FastAPI): App used by this operation.
+        app (FastAPI): Application whose repository gauges are refreshed.
     """
     metrics = getattr(app.state, "service_metrics", None)
     if not metrics or not metrics.metrics_client or not metrics.metrics_client.enabled:

@@ -62,9 +62,9 @@ async def get_revision(
     Return the metadata for a specific revision, if present.
 
     Args:
-        namespace (str): Namespace used by this operation.
-        model_name (str): Model name used by this operation.
-        revision_name (str): Revision name used by this operation.
+    namespace (str): Repository namespace.
+    model_name (str): Repository name.
+    revision_name (str): Revision name to retrieve.
 
     Returns:
         dict | None: The revision record, if one exists.
@@ -237,9 +237,9 @@ async def delete_revision(
         Delete a revision for a repository.
 
         Args:
-        namespace (str): Namespace used by this operation.
-        model_name (str): Model name used by this operation.
-        revision_name (str): Revision name used by this operation.
+        namespace (str): Repository namespace.
+        model_name (str): Repository name.
+        revision_name (str): Revision name to delete.
 
     Returns:
             bool: True if the revision was successfully deleted, False otherwise.

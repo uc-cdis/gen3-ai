@@ -11,8 +11,8 @@ class AiModelRepoServiceMetrics(ServiceMetrics):
         Set a gauge for the current number of model repositories.
 
         Args:
-            model_count (int): Model count used by this operation.
-            **labels (Any): Labels used by this operation.
+            model_count (int): Number of model repositories currently stored.
+            **labels (Any): Prometheus label values attached to the gauge sample.
         """
         if not self.metrics_client.enabled:
             return
@@ -28,8 +28,8 @@ class AiModelRepoServiceMetrics(ServiceMetrics):
         Set a gauge for the current number of tracked files.
 
         Args:
-            file_count (int): File count used by this operation.
-            **labels (Any): Labels used by this operation.
+            file_count (int): Number of tracked files currently stored.
+            **labels (Any): Prometheus label values attached to the gauge sample.
         """
         if not self.metrics_client.enabled:
             return
@@ -45,8 +45,8 @@ class AiModelRepoServiceMetrics(ServiceMetrics):
         Set a gauge for total stored model size in bytes.
 
         Args:
-            total_size_bytes (int): Total size bytes used by this operation.
-            **labels (Any): Labels used by this operation.
+            total_size_bytes (int): Aggregate tracked file size in bytes.
+            **labels (Any): Prometheus label values attached to the gauge sample.
         """
         if not self.metrics_client.enabled:
             return

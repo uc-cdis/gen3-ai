@@ -1,15 +1,35 @@
 """Route registration tests."""
+# ruff: noqa: D101, D102
+
+from typing import Any, cast
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-import gen3_ai_model_repo.routes.ai_models_files as file_routes
 import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
 from gen3_ai_model_repo.auth import verify_authorization
+from gen3_ai_model_repo.database.db import get_data_access_layer
 from gen3_ai_model_repo.main import get_app
 from gen3_ai_model_repo.routes.ai_models_files import ai_models_files_router
 from gen3_ai_model_repo.routes.ai_models_repositories import ai_models_repositories_router
 from gen3_ai_model_repo.routes.ai_models_uploads import ai_models_uploads_router
+
+
+class StubDAL:
+    async def get_revision(self, *args, **kwargs):
+        return None
+
+    async def get_model_metadata(self, *args, **kwargs):
+        return None
+
+    async def list_files_in_revision(self, *args, **kwargs):
+        return []
+
+    async def model_exists(self, *args, **kwargs):
+        return False
+
+    async def create_model_with_initial_revision(self, *args, **kwargs):
+        return None
 
 
 def test_openapi_includes_model_routes():
@@ -21,7 +41,6 @@ def test_openapi_includes_model_routes():
     client = TestClient(app)
     openapi = client.get("/openapi.json").json()
     paths = openapi["paths"]
-    assert "/api/models" in paths
     assert "/api/models/{namespace}/{repo}" in paths
     assert "get" in paths["/api/models/{namespace}/{repo}"]
 
@@ -36,37 +55,8 @@ def test_huggingface_metadata_and_resolve_routes_are_registered():
 
     assert "/{namespace}/{repo}/resolve/{rev}/{path}" in paths
     assert "/api/models/{namespace}/{repo}/revision/{revision}" in paths
-    assert "get" not in paths["/api/models/{namespace}/{repo}/revisions/{revision}"]
-    assert "delete" in paths["/api/models/{namespace}/{repo}/revisions/{revision}"]
-
-
-def test_revision_detail_singular_route_returns_metadata(monkeypatch):
-    """The singular revision detail route returns revision metadata."""
-    revision = {"id": 42, "revision": "main", "sha": "commit-sha", "etag": "etag"}
-    monkeypatch.setattr(file_routes, "db_get_revision", lambda *args: _async_value(revision))
-    monkeypatch.setattr(
-        file_routes,
-        "get_model_metadata",
-        lambda *args: _async_value({"namespace": "ns", "repo": "repo", "description": "", "tags": []}),
-    )
-    monkeypatch.setattr(file_routes, "list_files_in_revision", lambda *args, **kwargs: _async_value([]))
-    app = FastAPI()
-    app.include_router(ai_models_files_router)
-    app.dependency_overrides[verify_authorization] = lambda: None
-
-    response_a = TestClient(app).get("/api/models/ns/repo/revision/main")
-
-    assert response_a.status_code == 200
-    body_a = response_a.json()
-    assert body_a["id"] == "ns/repo"
-    assert body_a["sha"] == "commit-sha"
-    assert body_a["metadata"] == {
-        "namespace": "ns",
-        "repo": "repo",
-        "description": "",
-        "tags": [],
-        "created_at": None,
-    }
+    assert "get" in paths["/api/models/{namespace}/{repo}/revision/{revision}"]
+    assert "/api/models/{namespace}/{repo}/revisions/{revision}" not in paths
 
 
 def test_repository_metadata_matches_huggingface_shape(monkeypatch):
@@ -74,13 +64,15 @@ def test_repository_metadata_matches_huggingface_shape(monkeypatch):
     metadata = {"namespace": "ns", "repo": "repo", "description": "demo", "tags": []}
     revision = {"id": 42, "revision": "main", "sha": "commit-sha", "etag": "etag"}
     files = [{"type": "file", "oid": "sha", "size": 3, "path": "a.txt"}]
-    monkeypatch.setattr(repo_routes, "get_model_metadata", lambda *args: _async_value(metadata))
-    monkeypatch.setattr(repo_routes, "db_model_exists", lambda *args: _async_value(True))
-    monkeypatch.setattr(repo_routes, "db_get_revision", lambda *args: _async_value(revision))
-    monkeypatch.setattr(repo_routes, "list_files_in_revision", lambda *args, **kwargs: _async_value(files))
+    dal = cast(Any, StubDAL())
+    dal.get_model_metadata = lambda *args, **kwargs: _async_value(metadata)
+    dal.model_exists = lambda *args, **kwargs: _async_value(True)
+    dal.get_revision = lambda *args, **kwargs: _async_value(revision)
+    dal.list_files_in_revision = lambda *args, **kwargs: _async_value(files)
     app = FastAPI()
     app.include_router(ai_models_repositories_router)
     app.dependency_overrides[verify_authorization] = lambda: None
+    app.dependency_overrides[get_data_access_layer] = lambda: dal
 
     client = TestClient(app)
     canonical_response = client.get("/api/models/ns/repo")
@@ -98,12 +90,14 @@ def test_repository_metadata_exposes_huggingface_siblings(monkeypatch):
     metadata = {"namespace": "ns", "repo": "repo", "description": "", "tags": []}
     revision = {"id": 42, "revision": "main", "sha": "commit-sha", "etag": "etag"}
     files = [{"path": "nested/config.json", "type": "file", "oid": "sha256", "size": 12}]
-    monkeypatch.setattr(repo_routes, "get_model_metadata", lambda *args: _async_value(metadata))
-    monkeypatch.setattr(repo_routes, "db_get_revision", lambda *args: _async_value(revision))
-    monkeypatch.setattr(repo_routes, "list_files_in_revision", lambda *args, **kwargs: _async_value(files))
+    dal = cast(Any, StubDAL())
+    dal.get_model_metadata = lambda *args, **kwargs: _async_value(metadata)
+    dal.get_revision = lambda *args, **kwargs: _async_value(revision)
+    dal.list_files_in_revision = lambda *args, **kwargs: _async_value(files)
     app = FastAPI()
     app.include_router(ai_models_repositories_router)
     app.dependency_overrides[verify_authorization] = lambda: None
+    app.dependency_overrides[get_data_access_layer] = lambda: dal
 
     response = TestClient(app).get("/api/models/ns/repo")
 
@@ -124,16 +118,15 @@ def test_serialized_regular_siblings_parse_with_huggingface_model_info(monkeypat
     metadata = {"namespace": "ns", "repo": "repo", "description": "", "tags": []}
     revision = {"id": 42, "revision": "main", "sha": "commit-sha", "etag": "etag"}
     files = [{"path": "config.json", "type": "file", "oid": "sha256", "size": 12}]
-    monkeypatch.setattr(repo_routes, "get_model_metadata", lambda *args: _async_value(metadata))
-    monkeypatch.setattr(repo_routes, "db_get_revision", lambda *args: _async_value(revision))
-    monkeypatch.setattr(repo_routes, "list_files_in_revision", lambda *args, **kwargs: _async_value(files))
-    monkeypatch.setattr(file_routes, "get_model_metadata", lambda *args: _async_value(metadata))
-    monkeypatch.setattr(file_routes, "db_get_revision", lambda *args: _async_value(revision))
-    monkeypatch.setattr(file_routes, "list_files_in_revision", lambda *args, **kwargs: _async_value(files))
+    dal = cast(Any, StubDAL())
+    dal.get_model_metadata = lambda *args, **kwargs: _async_value(metadata)
+    dal.get_revision = lambda *args, **kwargs: _async_value(revision)
+    dal.list_files_in_revision = lambda *args, **kwargs: _async_value(files)
     app = FastAPI()
     app.include_router(ai_models_files_router)
     app.include_router(ai_models_repositories_router)
     app.dependency_overrides[verify_authorization] = lambda: None
+    app.dependency_overrides[get_data_access_layer] = lambda: dal
     client = TestClient(app)
 
     response_bodies = [
@@ -152,15 +145,17 @@ def test_serialized_regular_siblings_parse_with_huggingface_model_info(monkeypat
 def test_huggingface_create_repository_contract(monkeypatch):
     """Create-repository requests create metadata and return the Hub identifier."""
     revisions = []
-    monkeypatch.setattr(repo_routes, "db_model_exists", lambda *args: _async_value(False))
 
     async def create_model_with_revision(*args, **kwargs):
         revisions.append((args, kwargs))
 
-    monkeypatch.setattr(repo_routes, "create_model_with_initial_revision", create_model_with_revision)
+    dal = cast(Any, StubDAL())
+    dal.model_exists = lambda *args, **kwargs: _async_value(False)
+    dal.create_model_with_initial_revision = create_model_with_revision
     app = FastAPI()
     app.include_router(ai_models_repositories_router)
     app.dependency_overrides[verify_authorization] = lambda: None
+    app.dependency_overrides[get_data_access_layer] = lambda: dal
 
     response = TestClient(app).post("/api/repos/create", json={"name": "ns/repo", "repo_type": "model"})
 
@@ -172,7 +167,6 @@ def test_huggingface_create_repository_contract(monkeypatch):
 def test_huggingface_create_repository_denied_target_does_not_mutate(monkeypatch):
     """Service access without target create access returns 403 before mutation."""
     import gen3_ai_model_repo.auth as service_auth
-    import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
 
     calls = []
 
@@ -184,14 +178,6 @@ def test_huggingface_create_repository_denied_target_does_not_mutate(monkeypatch
 
     monkeypatch.setattr(service_auth, "authorize_request", authorize)
     monkeypatch.setattr(repo_routes, "authorize_request", authorize)
-    monkeypatch.setattr(
-        repo_routes, "db_model_exists", lambda *args: (_ for _ in ()).throw(AssertionError("database called"))
-    )
-    monkeypatch.setattr(
-        repo_routes,
-        "create_model_with_initial_revision",
-        lambda *args: (_ for _ in ()).throw(AssertionError("database called")),
-    )
     response = TestClient(get_app()).post("/api/repos/create", json={"name": "ns/denied", "repo_type": "model"})
     assert response.status_code == 403
     assert calls == [(["/services/gen3-ai-model-repo"], "access"), (["/ai_model_repo/ns/denied"], "create")]

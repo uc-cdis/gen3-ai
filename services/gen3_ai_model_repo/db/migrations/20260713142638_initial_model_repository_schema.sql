@@ -59,8 +59,6 @@ CREATE TABLE IF NOT EXISTS models (
 
   tags TEXT[] DEFAULT '{}',
 
-  current_revision TEXT NOT NULL DEFAULT 'main',
-
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
 
@@ -70,9 +68,6 @@ CREATE TABLE IF NOT EXISTS models (
 
 CREATE INDEX IF NOT EXISTS idx_models_namespace -- noqa: PG01
 ON models (namespace);
-
-CREATE INDEX IF NOT EXISTS idx_models_current_revision -- noqa: PG01
-ON models (current_revision);
 
 CREATE INDEX IF NOT EXISTS idx_models_created_at -- noqa: PG01
 ON models (created_at);

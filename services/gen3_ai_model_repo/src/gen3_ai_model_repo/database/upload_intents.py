@@ -85,10 +85,10 @@ async def get_upload_intents(intent_ids: list[UUID], namespace: str, repo: str, 
         Fetch only active requested intents, with a hard completion bound.
 
         Args:
-        intent_ids (list[UUID]): Intent ids used by this operation.
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        revision (str): Revision used by this operation.
+        intent_ids (list[UUID]): Upload intent IDs to load and lock.
+        namespace (str): Repository namespace.
+        repo (str): Repository name.
+        revision (str): Revision associated with the intents.
 
     Returns:
             The active intent rows, or an empty list when the bound is exceeded.
@@ -115,10 +115,10 @@ async def get_active_intent_by_checksum(namespace: str, repo: str, revision: str
     Return an active LFS reservation for a content SHA-256.
 
     Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        revision (str): Revision used by this operation.
-        checksum_sha256 (str): Checksum sha256 used by this operation.
+        namespace (str): Repository namespace.
+        repo (str): Repository name.
+        revision (str): Revision associated with the upload.
+        checksum_sha256 (str): Lowercase SHA-256 checksum of the object.
 
     Returns:
         dict | None: The active upload intent, if one exists.

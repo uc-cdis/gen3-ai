@@ -7,6 +7,9 @@ they do not acquire connections or manage database transactions themselves.
 """
 
 import hashlib
+
+# The DAL methods are intentionally thin typed adapters over existing database operations.
+# ruff: noqa: D102
 from uuid import UUID
 
 import asyncpg
@@ -100,6 +103,236 @@ class DataAccessLayer:
         """
         self.pool = pool
 
+    async def model_exists(self, namespace: str, repo: str):
+        """
+        Return whether a repository exists.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+        Returns:
+            bool: Whether the repository exists.
+        """
+        from gen3_ai_model_repo.database.repo_metadata import model_exists
+
+        return await model_exists(namespace, repo)
+
+    async def create_model_with_initial_revision(self, namespace: str, repo: str):
+        """
+        Create a repository and its initial revision.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+        Returns:
+            RepositoryMetadataModel: The created repository metadata.
+        """
+        from gen3_ai_model_repo.database.repo_metadata import create_model_with_initial_revision
+
+        return await create_model_with_initial_revision(namespace, repo)
+
+    async def delete_model_metadata(self, namespace: str, repo: str):
+        """
+        Delete repository metadata.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+        Returns:
+            bool: Whether repository metadata was deleted.
+        """
+        from gen3_ai_model_repo.database.repo_metadata import delete_model_metadata
+
+        return await delete_model_metadata(namespace, repo)
+
+    async def get_model_metadata(self, namespace: str, repo: str):
+        """
+        Load repository metadata.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+        Returns:
+            RepositoryMetadataModel | None: Metadata, if the repository exists.
+        """
+        from gen3_ai_model_repo.database.repo_metadata import get_model_metadata
+
+        return await get_model_metadata(namespace, repo)
+
+    async def list_models(self, **kwargs):
+        """
+        List repositories using the metadata query filters.
+
+        Args:
+            **kwargs (Any): Keyword filters accepted by the metadata query.
+        Returns:
+            list[RepositoryMetadataModel]: Repositories matching the supplied filters.
+        """
+        from gen3_ai_model_repo.database.repo_metadata import list_models
+
+        return await list_models(**kwargs)
+
+    async def get_revision(self, namespace: str, repo: str, revision: str):
+        """
+        Load one repository revision.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+            revision (str): Revision name or commit identifier.
+        Returns:
+            asyncpg.Record | None: The revision, if it exists.
+        """
+        from gen3_ai_model_repo.database.revisions import get_revision
+
+        return await get_revision(namespace, repo, revision)
+
+    async def delete_revision(self, namespace: str, repo: str, revision: str):
+        """
+        Delete one repository revision.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+            revision (str): Revision name to delete.
+        Returns:
+            bool: Whether the revision was deleted.
+        """
+        from gen3_ai_model_repo.database.revisions import delete_revision
+
+        return await delete_revision(namespace, repo, revision)
+
+    async def list_files_in_revision(self, *args, **kwargs):
+        """
+        List files tracked by a revision.
+
+        Args:
+            *args (Any): Positional file-query arguments.
+            **kwargs (Any): Keyword file-query arguments.
+        Returns:
+            list[dict]: File records tracked by the revision.
+        """
+        from gen3_ai_model_repo.database.file_tracking import list_files_in_revision
+
+        return await list_files_in_revision(*args, **kwargs)
+
+    async def get_file_record(self, *args, **kwargs):
+        """
+        Load one tracked file record.
+
+        Args:
+            *args (Any): Positional file-lookup arguments.
+            **kwargs (Any): Keyword file-lookup arguments.
+        Returns:
+            asyncpg.Record | None: The file record, if it exists.
+        """
+        from gen3_ai_model_repo.database.file_tracking import get_file_record
+
+        return await get_file_record(*args, **kwargs)
+
+    async def delete_files_for_revision(self, namespace: str, repo: str, revision: str):
+        """
+        Delete file rows belonging to a revision.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+            revision (str): Revision name whose files are deleted.
+        Returns:
+            int: Number of file rows deleted.
+        """
+        from gen3_ai_model_repo.database.file_tracking import delete_files_for_revision
+
+        return await delete_files_for_revision(namespace, repo, revision)
+
+    async def get_storage_keys_for_revision(self, namespace: str, repo: str, revision: str):
+        """
+        Return storage keys referenced by a revision.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+            revision (str): Revision whose keys are queried.
+        Returns:
+            list[str]: Storage keys referenced by the revision.
+        """
+        from gen3_ai_model_repo.database.file_tracking import get_storage_keys_for_revision
+
+        return await get_storage_keys_for_revision(namespace, repo, revision)
+
+    async def get_storage_keys_for_repository(self, namespace: str, repo: str):
+        """
+        Return storage keys referenced by a repository.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+        Returns:
+            list[str]: Storage keys referenced by the repository.
+        """
+        from gen3_ai_model_repo.database.file_tracking import get_storage_keys_for_repository
+
+        return await get_storage_keys_for_repository(namespace, repo)
+
+    async def storage_key_is_referenced(self, object_key: str):
+        """
+        Return whether a storage object is still referenced.
+
+        Args:
+            object_key (str): Storage key to check.
+        Returns:
+            bool: Whether at least one file row references the key.
+        """
+        from gen3_ai_model_repo.database.file_tracking import storage_key_is_referenced
+
+        return await storage_key_is_referenced(object_key)
+
+    async def get_active_intent_by_checksum(self, namespace: str, repo: str, revision: str, checksum: str):
+        """
+        Load an active upload intent by checksum.
+
+        Args:
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+            revision (str): Target revision name.
+            checksum (str): SHA-256 checksum of the object.
+        Returns:
+            asyncpg.Record | None: The active intent, if one exists.
+        """
+        from gen3_ai_model_repo.database.upload_intents import get_active_intent_by_checksum
+
+        return await get_active_intent_by_checksum(namespace, repo, revision, checksum)
+
+    async def get_upload_intents(self, intent_ids, namespace: str, repo: str, revision: str):
+        """
+        Load upload intents for a commit.
+
+        Args:
+            intent_ids (Sequence[UUID]): Intent identifiers supplied by the client.
+            namespace (str): Repository namespace.
+            repo (str): Repository name.
+            revision (str): Target revision name.
+        Returns:
+            list[asyncpg.Record]: Upload intents matching the identifiers.
+        """
+        from gen3_ai_model_repo.database.upload_intents import get_upload_intents
+
+        return await get_upload_intents(intent_ids, namespace, repo, revision)
+
+    async def reserve_upload(self, *args, **kwargs):
+        """
+        Reserve an LFS upload through the DAL.
+
+        Args:
+            *args (Any): Positional reservation arguments.
+            **kwargs (Any): Keyword reservation arguments.
+        Returns:
+            asyncpg.Record: The reserved upload intent.
+        """
+        from gen3_ai_model_repo.database.upload_intents import reserve_upload
+
+        return await reserve_upload(*args, **kwargs)
+
     async def check_connection(self) -> None:
         """Verify that PostgreSQL accepts a query."""
         async with self.pool.acquire() as conn:
@@ -164,10 +397,10 @@ class DataAccessLayer:
                         raise ValueError(f"Repository {namespace}/{repo} already exists")
                     model = await (
                         await conn.prepare(
-                            """INSERT INTO models (namespace, model_name, description, tags, current_revision)
-                           VALUES ($1,$2,$3,$4,$5) RETURNING id"""
+                            """INSERT INTO models (namespace, model_name, description, tags)
+                           VALUES ($1,$2,$3,$4) RETURNING id"""
                         )
-                    ).fetchrow(namespace, repo, None, [], revision_name)
+                    ).fetchrow(namespace, repo, None, [])
                     revision = await (
                         await conn.prepare(
                             """INSERT INTO model_revisions
@@ -398,10 +631,8 @@ async def create_model_and_initial_revision(conn, namespace: str, repo: str, rev
     if exists:
         raise ValueError(f"Repository {namespace}/{repo} already exists")
     await (
-        await conn.prepare(
-            "INSERT INTO models (namespace, model_name, description, tags, current_revision) VALUES ($1,$2,$3,$4,$5)"
-        )
-    ).fetch(namespace, repo, None, [], revision_name)
+        await conn.prepare("INSERT INTO models (namespace, model_name, description, tags) VALUES ($1,$2,$3,$4)")
+    ).fetch(namespace, repo, None, [])
     model_id = await (await conn.prepare("SELECT id FROM models WHERE namespace=$1 AND model_name=$2")).fetchval(
         namespace, repo
     )
@@ -434,7 +665,14 @@ async def get_lfs_upload_intent(intent_id: UUID, namespace: str, repo: str, pool
 
 
 async def get_model_repo_dal(pool_factory=get_db_pool) -> DataAccessLayer:
-    """Return a DAL for trusted internal route operations."""
+    """
+    Return a DAL for trusted internal operations.
+
+    Args:
+        pool_factory (Callable): Async factory returning the PostgreSQL pool.
+    Returns:
+        DataAccessLayer: DAL backed by the application pool.
+    """
     return DataAccessLayer(await pool_factory())
 
 

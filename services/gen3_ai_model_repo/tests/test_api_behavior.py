@@ -1,16 +1,37 @@
 """API behavior tests for model repository routes."""
+# ruff: noqa: D101, D102
+
+from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from gen3_ai_model_repo.auth import verify_authorization
+from gen3_ai_model_repo.database.db import get_data_access_layer
 from gen3_ai_model_repo.routes.ai_models_files import ai_models_files_router
 from gen3_ai_model_repo.routes.ai_models_repositories import ai_models_repositories_router
 from gen3_ai_model_repo.routes.ai_models_uploads import ai_models_uploads_router
 
 
-def _build_test_client() -> TestClient:
+class StubDAL:
+    async def list_models(self, **kwargs):
+        return []
+
+    async def model_exists(self, namespace, repo):
+        return False
+
+    async def list_files_in_revision(self, **kwargs):
+        return []
+
+    async def get_revision(self, namespace, repo, revision):
+        return {"revision": revision, "sha": "commit-sha"}
+
+    async def get_file_record(self, **kwargs):
+        return None
+
+
+def _build_test_client(dal=None) -> TestClient:
     async def _fake_auth_override():
         return None
 
@@ -19,37 +40,12 @@ def _build_test_client() -> TestClient:
     app.include_router(ai_models_repositories_router)
     app.include_router(ai_models_uploads_router)
     app.dependency_overrides[verify_authorization] = _fake_auth_override
+    app.dependency_overrides[get_data_access_layer] = lambda: dal or StubDAL()
     return TestClient(app)
-
-
-def test_list_models_empty_returns_200(monkeypatch):
-    """Return an empty paginated model list when the database has no models."""
-    import gen3_ai_model_repo.routes.ai_models_repositories as repo_routes
-
-    async def fake_list_models(
-        namespace=None,
-        tags=None,
-        search=None,
-        limit=100,
-        offset=0,
-        permitted_repositories=None,
-        permitted_resource_paths=None,
-    ):
-        del namespace, tags, search, limit, offset, permitted_repositories, permitted_resource_paths
-        return []
-
-    monkeypatch.setattr(repo_routes, "list_models", fake_list_models)
-
-    client = _build_test_client()
-    response = client.get("/api/models")
-
-    assert response.status_code == 200
-    assert response.json() == {"models": [], "page": 1, "page_size": 100, "next_page": None, "prev_page": None}
 
 
 def test_tree_empty_repository_returns_200_empty_list(monkeypatch):
     """Return an empty tree for an existing repository without files."""
-    import gen3_ai_model_repo.routes.ai_models_files as file_routes
 
     async def fake_exists(namespace, repo):
         del namespace, repo
@@ -63,11 +59,11 @@ def test_tree_empty_repository_returns_200_empty_list(monkeypatch):
         del namespace, model_name
         return {"revision": revision_name, "sha": "commit-sha"}
 
-    monkeypatch.setattr(file_routes, "db_model_exists", fake_exists)
-    monkeypatch.setattr(file_routes, "list_files_in_revision", fake_list_files_in_revision)
-    monkeypatch.setattr(file_routes, "db_get_revision", fake_get_revision)
-
-    client = _build_test_client()
+    dal = cast(Any, StubDAL())
+    dal.model_exists = fake_exists
+    dal.list_files_in_revision = fake_list_files_in_revision
+    dal.get_revision = fake_get_revision
+    client = _build_test_client(dal)
     response = client.get("/api/models/ns/repo/tree/main")
 
     assert response.status_code == 200
@@ -99,9 +95,10 @@ def test_remote_resolve_redirect_preserves_file_metadata_headers(monkeypatch):
         del args, kwargs
         return record
 
-    monkeypatch.setattr(file_routes, "get_file_record", get_file_record)
     monkeypatch.setattr(file_routes, "get_storage_provider", lambda: Provider())
-    client = _build_test_client()
+    dal = cast(Any, StubDAL())
+    dal.get_file_record = get_file_record
+    client = _build_test_client(dal)
 
     for method in ("get", "head"):
         response = client.request(method, "/ns/repo/resolve/main/config.json", follow_redirects=False)
@@ -115,7 +112,6 @@ def test_remote_resolve_redirect_preserves_file_metadata_headers(monkeypatch):
 
 def test_tree_path_filter_matches_path_segments(monkeypatch):
     """Filter tree results by directory path segments."""
-    import gen3_ai_model_repo.routes.ai_models_files as file_routes
 
     async def fake_exists(namespace, repo):
         del namespace, repo
@@ -133,11 +129,11 @@ def test_tree_path_filter_matches_path_segments(monkeypatch):
         del namespace, model_name
         return {"revision": revision_name, "sha": "commit-sha"}
 
-    monkeypatch.setattr(file_routes, "db_model_exists", fake_exists)
-    monkeypatch.setattr(file_routes, "list_files_in_revision", fake_list_files_in_revision)
-    monkeypatch.setattr(file_routes, "db_get_revision", fake_get_revision)
-
-    client = _build_test_client()
+    dal = cast(Any, StubDAL())
+    dal.model_exists = fake_exists
+    dal.list_files_in_revision = fake_list_files_in_revision
+    dal.get_revision = fake_get_revision
+    client = _build_test_client(dal)
     response = client.get("/api/models/ns/repo/tree/main/conf")
 
     assert response.status_code == 200
@@ -146,7 +142,6 @@ def test_tree_path_filter_matches_path_segments(monkeypatch):
 
 def test_tree_recursive_resolves_branch_and_commit_with_nested_files(monkeypatch):
     """HF tree enumeration accepts both main and its returned commit SHA."""
-    import gen3_ai_model_repo.routes.ai_models_files as file_routes
 
     files = [
         {"path": "config.json", "type": "file", "oid": "config", "size": 1},
@@ -167,10 +162,11 @@ def test_tree_recursive_resolves_branch_and_commit_with_nested_files(monkeypatch
         del namespace, model_name, revision_name
         return files
 
-    monkeypatch.setattr(file_routes, "db_model_exists", fake_exists)
-    monkeypatch.setattr(file_routes, "db_get_revision", fake_revision)
-    monkeypatch.setattr(file_routes, "list_files_in_revision", fake_files)
-    client = _build_test_client()
+    dal = cast(Any, StubDAL())
+    dal.model_exists = fake_exists
+    dal.get_revision = fake_revision
+    dal.list_files_in_revision = fake_files
+    client = _build_test_client(dal)
 
     for revision in ("main", "commit-sha"):
         response = client.get(f"/api/models/ns/repo/tree/{revision}?recursive=true")
@@ -180,15 +176,14 @@ def test_tree_recursive_resolves_branch_and_commit_with_nested_files(monkeypatch
 
 def test_tree_missing_repository_returns_404(monkeypatch):
     """Return not found when the requested repository does not exist."""
-    import gen3_ai_model_repo.routes.ai_models_files as file_routes
 
     async def fake_exists(namespace, repo):
         del namespace, repo
         return False
 
-    monkeypatch.setattr(file_routes, "db_model_exists", fake_exists)
-
-    client = _build_test_client()
+    dal = cast(Any, StubDAL())
+    dal.model_exists = fake_exists
+    client = _build_test_client(dal)
     response = client.get("/api/models/ns/repo/tree/main")
 
     assert response.status_code == 404

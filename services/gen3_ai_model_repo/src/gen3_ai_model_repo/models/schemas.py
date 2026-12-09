@@ -55,7 +55,6 @@ class RepositoryInfoModel(BaseModel):
     # for the service API while exposing the native name for Hub clients.
     siblings: list[dict[str, object]] = Field(default_factory=list)
     metadata: RepositoryMetadataModel
-    security_status: dict
 
 
 class RevisionModel(BaseModel):
@@ -76,7 +75,6 @@ class RevisionInfoModel(BaseModel):
     files: list[TreeEntryModel]
     siblings: list[dict[str, object]] = Field(default_factory=list)
     metadata: RepositoryMetadataModel
-    security_status: dict
 
 
 class DeleteModelResponse(BaseModel):

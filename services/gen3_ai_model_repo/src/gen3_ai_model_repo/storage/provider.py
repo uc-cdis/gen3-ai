@@ -22,8 +22,8 @@ class StorageProvider(ABC):
         Download an object from the backing storage to disk.
 
         Args:
-            object_key (str): Object key used by this operation.
-            local_path (str): Local path used by this operation.
+            object_key (str): Storage key of the object to download.
+            local_path (str): Destination filesystem path.
         """
         pass
 
@@ -36,7 +36,7 @@ class StorageProvider(ABC):
         List objects under a prefix in the backing storage.
 
         Args:
-            prefix (str): Prefix used by this operation.
+            prefix (str): Storage-key prefix to enumerate.
         """
         pass
 
@@ -50,8 +50,8 @@ class StorageProvider(ABC):
         Upload a stream to the backing storage.
 
         Args:
-            stream (Any): Stream used by this operation.
-            object_key (str): Object key used by this operation.
+            stream (Any): Binary file-like object positioned at the content start.
+            object_key (str): Destination storage key.
         """
         pass
 
@@ -64,7 +64,7 @@ class StorageProvider(ABC):
         Return whether an object exists in the backing storage.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key whose existence is checked.
         """
         pass
 
@@ -77,7 +77,7 @@ class StorageProvider(ABC):
         Delete an object from the backing storage.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key to delete.
         """
         pass
 
@@ -90,7 +90,7 @@ class StorageProvider(ABC):
         Delete all objects with a given prefix.
 
         Args:
-            prefix (str): Prefix used by this operation.
+            prefix (str): Storage-key prefix whose objects are deleted.
         """
         pass
 
@@ -104,8 +104,8 @@ class StorageProvider(ABC):
         Generate a signed URL for downloading an object.
 
         Args:
-            object_key (str): Object key used by this operation.
-            expiry_seconds (int): Expiry seconds used by this operation.
+            object_key (str): Storage key authorized by the URL.
+            expiry_seconds (int): URL validity period in seconds.
         """
         pass
 
@@ -115,7 +115,7 @@ class StorageProvider(ABC):
         Return a safe local path for an object, or ``None`` for remote storage.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key to resolve to a local path.
         """
         pass
 
@@ -130,9 +130,9 @@ class StorageProvider(ABC):
         Generate a signed URL for uploading an object.
 
         Args:
-            object_key (str): Object key used by this operation.
-            expiry_seconds (int): Expiry seconds used by this operation.
-            checksum_sha256 (str | None): Checksum sha256 used by this operation.
+            object_key (str): Destination storage key.
+            expiry_seconds (int): URL validity period in seconds.
+            checksum_sha256 (str | None): Optional SHA-256 checksum required by the upload.
         """
         pass
 
@@ -145,6 +145,6 @@ class StorageProvider(ABC):
         Return metadata for an object in the backing storage.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): Storage key whose size and checksum are returned.
         """
         pass

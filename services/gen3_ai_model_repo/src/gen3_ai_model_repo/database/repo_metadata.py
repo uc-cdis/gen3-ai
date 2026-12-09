@@ -17,8 +17,8 @@ async def create_model_with_initial_revision(namespace: str, model_name: str) ->
     Create a repository and its empty ``main`` revision atomically.
 
     Args:
-        namespace (str): Namespace used by this operation.
-        model_name (str): Model name used by this operation.
+        namespace (str): Repository namespace.
+        model_name (str): Repository name to create with an empty main revision.
     """
     pool = await get_db_pool()
     revision_sha = hashlib.sha256(f"{namespace}/{model_name}:main".encode()).hexdigest()
@@ -231,13 +231,13 @@ async def list_models(
         List repositories, optionally filtered by namespace, tags, or free-text search.
 
         Args:
-        namespace (str | None): Namespace used by this operation.
-        tags (list[str] | None): Tags used by this operation.
-        search (str | None): Search used by this operation.
-        limit (int): Limit used by this operation.
-        offset (int): Offset used by this operation.
-        permitted_repositories (list[tuple[str, str]] | None): Permitted repositories used by this operation.
-        permitted_resource_paths (list[str] | None): Permitted resource paths used by this operation.
+        namespace (str | None): Optional namespace filter.
+        tags (list[str] | None): Optional tags that every returned repository must match.
+        search (str | None): Case-insensitive repository name search text.
+        limit (int): Maximum number of rows to return.
+        offset (int): Number of matching rows to skip before pagination.
+        permitted_repositories (list[tuple[str, str]] | None): Explicit repository allowlist.
+        permitted_resource_paths (list[str] | None): Authorization resource paths allowed to the caller.
 
     Returns:
             list[RepositoryMetadataModel]: A list of matching repository metadata models.

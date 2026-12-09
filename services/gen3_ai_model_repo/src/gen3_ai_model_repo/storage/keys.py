@@ -10,8 +10,8 @@ def validate_key_component(value: str, name: str) -> str:
         Validate a namespace, repository, or revision key component.
 
         Args:
-        value (str): Value used by this operation.
-        name (str): Name used by this operation.
+        value (str): Single path component to validate.
+        name (str): Component name used in validation error messages.
 
     Returns:
             The validated component.
@@ -29,10 +29,10 @@ def build_object_key(namespace: str, repo: str, revision_name: str, filename: st
         Build a validated storage key for a repository file.
 
         Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        revision_name (str): Revision name used by this operation.
-        filename (str): Filename used by this operation.
+        namespace (str): Repository namespace path component.
+        repo (str): Repository name path component.
+        revision_name (str): Revision path component.
+        filename (str): Repository-relative file path.
 
     Returns:
             The validated storage object key.

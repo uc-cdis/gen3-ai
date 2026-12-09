@@ -1,36 +1,20 @@
 """Repository routes for the Gen3 AI model repo service."""
-
-from copy import deepcopy
+# ruff: noqa: D417
 
 from fastapi import Depends, HTTPException, Query, Request
-from starlette import status
 
 from common.auth import authorize_request
 from gen3_ai_model_repo import config
 from gen3_ai_model_repo.auth import AuthorizedRouter, get_allowed_repository_paths, verify_authorization
 from gen3_ai_model_repo.config import logging
-from gen3_ai_model_repo.database.file_tracking import (
-    get_storage_keys_for_repository,
-    list_files_in_revision,
-    storage_key_is_referenced,
-)
-from gen3_ai_model_repo.database.repo_metadata import (
-    create_model_with_initial_revision,
-    delete_model_metadata,
-    get_model_metadata,
-    list_models,
-)
-from gen3_ai_model_repo.database.repo_metadata import model_exists as db_model_exists
-from gen3_ai_model_repo.database.revisions import get_revision as db_get_revision
+from gen3_ai_model_repo.database.db import DataAccessLayer, get_data_access_layer
 from gen3_ai_model_repo.models.schemas import (
     DeleteModelResponse,
-    PaginatedRepositoryResponse,
     RepositoryInfoModel,
     RepositoryModel,
     TreeEntryModel,
 )
 from gen3_ai_model_repo.routes.ai_models_shared import (
-    DEFAULT_SECURITY_FILE_STATUS,
     HuggingFaceCreateRepositoryRequest,
     HuggingFaceDeleteRepositoryRequest,
     serialize_huggingface_siblings,
@@ -52,14 +36,17 @@ REPOSITORY_NOT_FOUND_DETAIL = "Repository not found"
     description="Create repository metadata for Hugging Face clients.",
 )
 async def create_huggingface_repository(
-    http_request: Request, request: HuggingFaceCreateRepositoryRequest
+    http_request: Request,
+    request: HuggingFaceCreateRepositoryRequest,
+    dal: DataAccessLayer = Depends(get_data_access_layer),
 ) -> dict[str, str]:
     """
         Create repository metadata from a Hugging Face Hub request.
 
         Args:
-        http_request (Request): Http request used by this operation.
-        request (HuggingFaceCreateRepositoryRequest): Request used by this operation.
+        http_request (Request): Incoming request used for authorization and URL construction.
+        request (HuggingFaceCreateRepositoryRequest): Repository name, namespace, and type from the Hub payload.
+        dal (DataAccessLayer): Request-scoped database interface used by the handler.
 
     Returns:
             dict[str, str]: The repository identifier and URL expected by the Hub client.
@@ -88,8 +75,8 @@ async def create_huggingface_repository(
         authz_access_method="create",
         request=http_request,
     )
-    if not await db_model_exists(namespace, repo):
-        await create_model_with_initial_revision(namespace, repo)
+    if not await dal.model_exists(namespace, repo):
+        await dal.create_model_with_initial_revision(namespace, repo)
     return {"url": f"{str(http_request.base_url).rstrip('/')}/{repo_id}", "repo_id": repo_id}
 
 
@@ -105,14 +92,17 @@ async def create_huggingface_repository(
     response_description="Confirmation containing the deleted repository identifier.",
 )
 async def delete_huggingface_repository(
-    request: Request, payload: HuggingFaceDeleteRepositoryRequest
+    request: Request,
+    payload: HuggingFaceDeleteRepositoryRequest,
+    dal: DataAccessLayer = Depends(get_data_access_layer),
 ) -> DeleteModelResponse:
     """
         Delete the repository named in the Hub JSON body with DELETE authorization.
 
         Args:
-        request (Request): Request used by this operation.
-        payload (HuggingFaceDeleteRepositoryRequest): Payload used by this operation.
+        request (Request): Incoming request used for repository delete authorization.
+        payload (HuggingFaceDeleteRepositoryRequest): Repository name, namespace, and type to delete.
+        dal (DataAccessLayer): Request-scoped database interface used by the handler.
 
     Returns:
             DeleteModelResponse: Deletion status and repository identifier.
@@ -138,53 +128,40 @@ async def delete_huggingface_repository(
         authz_access_method="delete",
         request=request,
     )
-    return await delete_model(namespace, repo)
+    return await delete_model(namespace, repo, dal)
 
 
 @ai_models_repositories_router.get(
     "/api/models",
-    response_model=PaginatedRepositoryResponse,
-    summary="List all model repositories",
-    description="Retrieve a list of all available model repositories with basic metadata.",
-    responses={
-        status.HTTP_200_OK: {"description": "Successfully retrieved repository list"},
-    },
+    response_model=list[RepositoryModel],
+    summary="List model repositories",
+    description="List model repositories using the Hugging Face Hub API contract.",
 )
 async def list_models_route(
     request: Request,
-    namespace: str | None = Query(None),
-    tags: list[str] | None = Query(None),
     search: str | None = Query(None, max_length=config.MAX_SEARCH_LENGTH),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(config.DEFAULT_PAGE_SIZE, ge=1, le=config.MAX_PAGE_SIZE),
-) -> PaginatedRepositoryResponse:
+    limit: int | None = Query(None, ge=1, le=config.MAX_PAGE_SIZE),
+    dal: DataAccessLayer = Depends(get_data_access_layer),
+) -> list[RepositoryModel]:
     """
-        Retrieve all available model repositories.
+    List repositories for the Hugging Face ``HfApi.list_models`` workflow.
 
-        Args:
-        request (Request): Request used by this operation.
-        namespace (str | None): Namespace used by this operation.
-        tags (list[str] | None): Tags used by this operation.
-        search (str | None): Search used by this operation.
-        page (int): Page used by this operation.
-        page_size (int): Page size used by this operation.
+    Args:
+        request (Request): Request used to derive permitted repository paths.
+        search (str | None): Optional substring filter for repository identifiers.
+        limit (int | None): Maximum number of repositories to return.
+        dal (DataAccessLayer): Request-scoped database interface.
 
     Returns:
-            PaginatedRepositoryResponse: A page of available model repositories.
-
-        Raises:
-            HTTPException: If authorization cannot be evaluated.
+        list[RepositoryModel]: Repository records in the Hub list response format.
     """
-    allowed_paths = await get_allowed_repository_paths(request)
-    repos = await list_models(
-        namespace=namespace,
-        tags=tags,
+    repos = await dal.list_models(
         search=search,
-        permitted_resource_paths=allowed_paths,
-        limit=page_size,
-        offset=(page - 1) * page_size,
+        permitted_resource_paths=await get_allowed_repository_paths(request),
+        limit=limit or config.DEFAULT_PAGE_SIZE,
+        offset=0,
     )
-    models = [
+    return [
         RepositoryModel(
             id=f"{repo.namespace}/{repo.repo}",
             description=repo.description or "",
@@ -193,13 +170,6 @@ async def list_models_route(
         )
         for repo in repos
     ]
-    return PaginatedRepositoryResponse(
-        models=models,
-        page=page,
-        page_size=page_size,
-        next_page=page + 1 if len(models) == page_size else None,
-        prev_page=page - 1 if page > 1 else None,
-    )
 
 
 @ai_models_repositories_router.get(
@@ -208,27 +178,30 @@ async def list_models_route(
     summary="Get repository information",
     description="Retrieve detailed information about a model repository including its metadata and main revision files.",
 )
-async def get_repository(namespace: str, repo: str) -> RepositoryInfoModel:
+async def get_repository(
+    namespace: str, repo: str, dal: DataAccessLayer = Depends(get_data_access_layer)
+) -> RepositoryInfoModel:
     """
-        Retrieve repository information, main revision metadata, and tracked files.
+    Retrieve repository information, main revision metadata, and tracked files.
 
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
+    Args:
+        namespace (str): Repository namespace.
+        repo (str): Repository name within the namespace.
+        dal (DataAccessLayer): Request-scoped database interface used by the handler.
 
     Returns:
-            RepositoryInfoModel: Comprehensive information about the repository.
+        RepositoryInfoModel: Comprehensive information about the repository.
 
-        Raises:
-            HTTPException: If the repository is not found.
+    Raises:
+        HTTPException: If the repository is not found.
     """
 
-    metadata = await get_model_metadata(namespace, repo)
+    metadata = await dal.get_model_metadata(namespace, repo)
     if not metadata:
         raise HTTPException(status_code=404, detail=REPOSITORY_NOT_FOUND_DETAIL)
-    revision_info = await db_get_revision(namespace, repo, "main")
+    revision_info = await dal.get_revision(namespace, repo, "main")
     files_from_db = (
-        await list_files_in_revision(namespace=namespace, model_name=repo, revision_name="main")
+        await dal.list_files_in_revision(namespace=namespace, model_name=repo, revision_name="main")
         if revision_info
         else []
     )
@@ -241,17 +214,17 @@ async def get_repository(namespace: str, repo: str) -> RepositoryInfoModel:
         files=[TreeEntryModel(type=f["type"], oid=f["oid"], size=f["size"], path=f["path"]) for f in files_from_db],
         siblings=siblings,
         metadata=metadata,
-        security_status=deepcopy(DEFAULT_SECURITY_FILE_STATUS),
     )
 
 
-async def delete_model(namespace: str, repo: str) -> DeleteModelResponse:
+async def delete_model(namespace: str, repo: str, dal: DataAccessLayer) -> DeleteModelResponse:
     """
         Delete a model repository.
 
         Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
+        namespace (str): Repository namespace.
+        repo (str): Repository name whose metadata and storage are deleted.
+        dal (DataAccessLayer): Request-scoped database interface used by the handler.
 
     Returns:
             DeleteModelResponse: Response indicating successful deletion.
@@ -259,13 +232,13 @@ async def delete_model(namespace: str, repo: str) -> DeleteModelResponse:
         Raises:
             HTTPException: If the repository is not found or deletion fails.
     """
-    repo_exists_check = await db_model_exists(namespace, repo)
+    repo_exists_check = await dal.model_exists(namespace, repo)
     if not repo_exists_check:
         raise HTTPException(status_code=404, detail=REPOSITORY_NOT_FOUND_DETAIL)
 
-    storage_keys = await get_storage_keys_for_repository(namespace, repo)
+    storage_keys = await dal.get_storage_keys_for_repository(namespace, repo)
 
-    deleted_from_db = await delete_model_metadata(namespace, repo)
+    deleted_from_db = await dal.delete_model_metadata(namespace, repo)
     if not deleted_from_db:
         raise HTTPException(
             status_code=500,
@@ -274,7 +247,7 @@ async def delete_model(namespace: str, repo: str) -> DeleteModelResponse:
 
     provider = get_storage_provider()
     for object_key in storage_keys:
-        if await storage_key_is_referenced(object_key):
+        if await dal.storage_key_is_referenced(object_key):
             continue
         try:
             await provider.delete_file(object_key)

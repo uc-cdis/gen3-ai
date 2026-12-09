@@ -34,7 +34,7 @@ jobs:
       # running `just update_versions` and if CI passes, leave it off! We want to stay up to date.
       UV_VERSION: '0.13.13'
       JUST_VERSION: '1.59.0'
-      DBMATE_VERSION: 'v2.38.2'
+      DBMATE_VERSION: 'v2.39.0'
       # Note: skipping updating versions b/c workflows can't edit workflow files easily
       COMMAND: 'SKIP=update_versions pre-commit run -a'
     secrets: inherit
@@ -56,7 +56,7 @@ jobs:
       UV_VERSION: '0.13.13'
       JUST_VERSION: '1.59.0'
       PYTHON_VERSION: '3.13'
-      DBMATE_VERSION: 'v2.38.2'
+      DBMATE_VERSION: 'v2.39.0'
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
     steps:
       - name: Check out code
@@ -108,7 +108,7 @@ jobs:
       UV_VERSION: '0.13.13'
       JUST_VERSION: '1.59.0'
       PYTHON_VERSION: '3.13'
-      DBMATE_VERSION: 'v2.38.2'
+      DBMATE_VERSION: 'v2.39.0'
       PGHOST: 'localhost'
       PGPORT: 5432
       PGUSER: 'postgres'

@@ -20,10 +20,10 @@ class AuthorizedRouter(APIRouter):
                 Add a route with standard authentication error responses.
 
                 Args:
-            path (Any): Path used by this operation.
-            endpoint (Any): Endpoint used by this operation.
-            responses (Any): Responses used by this operation.
-            **kwargs (Any): Kwargs used by this operation.
+            path (str): URL path pattern registered for the route.
+            endpoint (Callable[..., Any]): Request handler associated with the route.
+            responses (dict[int, Any] | None): Additional OpenAPI response definitions.
+            **kwargs (Any): Additional FastAPI route configuration options.
 
         Returns:
                     The registered API route.
@@ -40,7 +40,7 @@ async def verify_authorization(request: Request):
         checks repository-level CRUD authorization when the route targets a model.
 
     Args:
-        request (Request): Request used by this operation.
+        request (Request): Incoming request whose authenticated identity is checked.
     """
 
     # Keep the service-level permission as the first gate for all requests.
@@ -76,7 +76,7 @@ async def get_allowed_repository_paths(request: Request) -> list[str] | None:
         repositories. An empty list is a real fail-closed authorization result.
 
         Args:
-        request (Request): Request used by this operation.
+        request (Request): Incoming request containing the repository path and identity.
 
     Returns:
             Allowed repository resource paths, or ``None`` in debug bypass mode.

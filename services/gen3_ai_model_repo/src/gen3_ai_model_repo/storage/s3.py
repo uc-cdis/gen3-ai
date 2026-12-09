@@ -76,8 +76,8 @@ class S3StorageProvider(StorageProvider):
         Upload a stream directly to S3.
 
         Args:
-            stream (Any): Stream used by this operation.
-            object_key (str): Object key used by this operation.
+            stream (Any): Binary stream positioned at the start of the object contents.
+            object_key (str): S3 key under which the stream is stored.
 
         """
         await _s3_call(
@@ -98,9 +98,9 @@ class S3StorageProvider(StorageProvider):
         Download an object from S3 to disk.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): S3 key to download.
 
-            local_path (str): Local path used by this operation.
+            local_path (str): Destination filesystem path for the downloaded object.
         """
         await _s3_call(self.client.download_file, self.bucket_name, object_key, local_path)
 
@@ -112,7 +112,7 @@ class S3StorageProvider(StorageProvider):
                 List object keys under a prefix in S3.
 
                 Args:
-            prefix (str): Prefix used by this operation.
+            prefix (str): S3 key prefix whose objects should be listed.
 
         Returns:
                     list[str]: List of object keys under the prefix.
@@ -135,7 +135,7 @@ class S3StorageProvider(StorageProvider):
         Return whether an object key exists in S3.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): S3 key whose existence is checked.
 
         Returns:
             bool: Whether the object exists.
@@ -154,7 +154,7 @@ class S3StorageProvider(StorageProvider):
         Delete an object from S3.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): S3 key to delete.
 
         """
         await _s3_call(self.client.delete_object, Bucket=self.bucket_name, Key=object_key)
@@ -167,7 +167,7 @@ class S3StorageProvider(StorageProvider):
         Delete all objects under a prefix in S3.
 
         Args:
-            prefix (str): Prefix used by this operation.
+            prefix (str): S3 key prefix whose objects should be deleted.
         """
         keys = await self.list_files(prefix)
         if not keys:
@@ -191,7 +191,7 @@ class S3StorageProvider(StorageProvider):
         Generate a pre-signed download URL for an S3 object.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): S3 key for the generated download URL.
             expiry_seconds (int): URL validity period in seconds.
 
         Returns:
@@ -209,7 +209,7 @@ class S3StorageProvider(StorageProvider):
         Remote S3 objects have no local response path.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): S3 key for which no local path exists.
         """
         del object_key
         return None
@@ -224,9 +224,9 @@ class S3StorageProvider(StorageProvider):
                 Generate a pre-signed upload URL for an S3 object.
 
                 Args:
-            object_key (str): Object key used by this operation.
-            expiry_seconds (int): Expiry seconds used by this operation.
-            checksum_sha256 (str | None): Checksum sha256 used by this operation.
+            object_key (str): S3 key that the caller will upload.
+            expiry_seconds (int): Number of seconds for which the URL is valid.
+            checksum_sha256 (str | None): Optional base64-encoded SHA-256 checksum.
 
         Returns:
                     str: A presigned URL for uploading the object.
@@ -251,7 +251,7 @@ class S3StorageProvider(StorageProvider):
         Return metadata for an S3 object key.
 
         Args:
-            object_key (str): Object key used by this operation.
+            object_key (str): S3 key whose metadata is returned.
 
         Returns:
             dict: Metadata returned by the S3 head-object operation.

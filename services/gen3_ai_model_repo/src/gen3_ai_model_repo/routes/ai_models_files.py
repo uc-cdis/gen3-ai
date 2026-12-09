@@ -1,4 +1,5 @@
 """File routes for the Gen3 AI model repo service."""
+# ruff: noqa: D417
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse, RedirectResponse
@@ -6,19 +7,8 @@ from starlette import status
 
 from gen3_ai_model_repo.auth import AuthorizedRouter, verify_authorization
 from gen3_ai_model_repo.config import logging
-from gen3_ai_model_repo.database.file_tracking import (
-    delete_files_for_revision,
-    get_file_record,
-    get_storage_keys_for_revision,
-    list_files_in_revision,
-    storage_key_is_referenced,
-)
-from gen3_ai_model_repo.database.repo_metadata import get_model_metadata
-from gen3_ai_model_repo.database.repo_metadata import model_exists as db_model_exists
-from gen3_ai_model_repo.database.revisions import delete_revision
-from gen3_ai_model_repo.database.revisions import get_revision as db_get_revision
+from gen3_ai_model_repo.database.db import DataAccessLayer, get_data_access_layer
 from gen3_ai_model_repo.models.schemas import (
-    RevisionDeleteResponse,
     RevisionInfoModel,
     TreeEntryModel,
 )
@@ -60,16 +50,18 @@ async def list_repo_tree(
     rev: str,
     path: str = "",
     recursive: bool = Query(False),
+    dal: DataAccessLayer = Depends(get_data_access_layer),
 ) -> list[TreeEntryModel]:
     """
         List repository directory contents at a specific revision.
 
         Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        rev (str): Rev used by this operation.
-        path (str): Path used by this operation.
-        recursive (bool): Recursive used by this operation.
+        namespace (str): Repository namespace.
+        repo (str): Repository name within the namespace.
+        rev (str): Revision name or commit SHA to enumerate.
+        path (str): Optional repository-relative directory or file path.
+        recursive (bool): Whether to include descendants below the requested path.
+        dal (DataAccessLayer): Request-scoped database interface used by the handler.
 
     Returns:
             list[TreeEntryModel]: A list of tree entry models for the directory contents.
@@ -77,15 +69,15 @@ async def list_repo_tree(
         Raises:
             HTTPException: If the repository is not found.
     """
-    repo_exists = await db_model_exists(namespace, repo)
+    repo_exists = await dal.model_exists(namespace, repo)
     if not repo_exists:
         raise HTTPException(status_code=404, detail="Repository not found")
 
-    revision = await db_get_revision(namespace, repo, rev)
+    revision = await dal.get_revision(namespace, repo, rev)
     if not revision:
         raise HTTPException(status_code=404, detail=REVISION_NOT_FOUND_DETAIL)
 
-    files = await list_files_in_revision(
+    files = await dal.list_files_in_revision(
         namespace=namespace,
         model_name=repo,
         revision_name=revision["revision"],
@@ -120,28 +112,30 @@ async def list_repo_tree(
     "/api/models/{namespace}/{repo}/revision/{revision}",
     description="Retrieve metadata for a repository revision.",
 )
-async def get_model_revision(namespace: str, repo: str, revision: str) -> RevisionInfoModel:
+async def get_model_revision(
+    namespace: str, repo: str, revision: str, dal: DataAccessLayer = Depends(get_data_access_layer)
+) -> RevisionInfoModel:
     """
-        Retrieve revision metadata by revision name.
+    Retrieve Hugging Face-compatible metadata for a named revision.
 
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        revision (str): Revision used by this operation.
+    Args:
+        namespace (str): Repository namespace.
+        repo (str): Repository name within the namespace.
+        revision (str): Revision name or commit identifier to describe.
+        dal (DataAccessLayer): Request-scoped database interface.
 
     Returns:
-            RevisionInfoModel: Hugging Face-compatible revision metadata.
+        RevisionInfoModel: Metadata, file entries, and siblings for the revision.
 
-        Raises:
-            HTTPException: If the revision is not found.
+    Raises:
+        HTTPException: If the revision or repository is not found.
     """
-
-    data = await db_get_revision(namespace, repo, revision)
+    data = await dal.get_revision(namespace, repo, revision)
     if not data:
         raise HTTPException(status_code=404, detail=REVISION_NOT_FOUND_DETAIL)
-    files = await list_files_in_revision(namespace, repo, revision)
+    files = await dal.list_files_in_revision(namespace, repo, revision)
     siblings = serialize_huggingface_siblings(files)
-    metadata = await get_model_metadata(namespace, repo)
+    metadata = await dal.get_model_metadata(namespace, repo)
     if not metadata:
         raise HTTPException(status_code=404, detail="Repository not found")
     return RevisionInfoModel(
@@ -154,7 +148,6 @@ async def get_model_revision(namespace: str, repo: str, revision: str) -> Revisi
         ],
         siblings=siblings,
         metadata=metadata,
-        security_status={},
     )
 
 
@@ -167,15 +160,18 @@ async def get_model_revision(namespace: str, repo: str, revision: str) -> Revisi
         status.HTTP_404_NOT_FOUND: {"description": "File not found"},
     },
 )
-async def head_file(namespace: str, repo: str, rev: str, path: str):
+async def head_file(
+    namespace: str, repo: str, rev: str, path: str, dal: DataAccessLayer = Depends(get_data_access_layer)
+):
     """
         Get file metadata without downloading the file content.
 
         Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        rev (str): Rev used by this operation.
-        path (str): Path used by this operation.
+        namespace (str): Repository namespace.
+        repo (str): Repository name within the namespace.
+        rev (str): Revision name or commit SHA containing the file.
+        path (str): Repository-relative file path.
+        dal (DataAccessLayer): Request-scoped database interface used by the handler.
 
     Returns:
             RedirectResponse: A redirect response with file metadata headers.
@@ -184,7 +180,7 @@ async def head_file(namespace: str, repo: str, rev: str, path: str):
             HTTPException: If the file is not found.
     """
 
-    file_record = await get_file_record(
+    file_record = await dal.get_file_record(
         namespace=namespace,
         model_name=repo,
         revision_name=rev,
@@ -221,15 +217,18 @@ async def head_file(namespace: str, repo: str, rev: str, path: str):
         status.HTTP_404_NOT_FOUND: {"description": "File not found"},
     },
 )
-async def get_file(namespace: str, repo: str, rev: str, path: str):
+async def get_file(
+    namespace: str, repo: str, rev: str, path: str, dal: DataAccessLayer = Depends(get_data_access_layer)
+):
     """
         Download a model file from a specific revision.
 
         Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        rev (str): Rev used by this operation.
-        path (str): Path used by this operation.
+        namespace (str): Repository namespace.
+        repo (str): Repository name within the namespace.
+        rev (str): Revision name or commit SHA containing the file.
+        path (str): Repository-relative file path.
+        dal (DataAccessLayer): Request-scoped database interface used by the handler.
 
     Returns:
             RedirectResponse: A redirect response with signed URL to download the file.
@@ -238,7 +237,7 @@ async def get_file(namespace: str, repo: str, rev: str, path: str):
             HTTPException: If the file is not found.
     """
     logging.info(f"Received request for file: {namespace}/{repo}/{rev}/{path}")
-    file_record = await get_file_record(
+    file_record = await dal.get_file_record(
         namespace=namespace,
         model_name=repo,
         revision_name=rev,
@@ -260,47 +259,6 @@ async def get_file(namespace: str, repo: str, rev: str, path: str):
         status_code=status.HTTP_302_FOUND,
         headers=build_file_metadata_headers(file_record["sha"], file_record["etag"] or "", file_record["size"]),
     )
-
-
-@ai_models_files_router.delete(
-    "/api/models/{namespace}/{repo}/revisions/{revision}",
-    response_model=RevisionDeleteResponse,
-    summary="Delete a revision",
-    description="Delete a specific revision and all files tracked under it from the repository.",
-)
-async def delete_model_revision(namespace: str, repo: str, revision: str) -> RevisionDeleteResponse:
-    """
-        Delete a revision and all files tracked under it.
-
-        Args:
-        namespace (str): Namespace used by this operation.
-        repo (str): Repo used by this operation.
-        revision (str): Revision used by this operation.
-
-    Returns:
-            RevisionDeleteResponse: Response indicating successful deletion.
-
-        Raises:
-            HTTPException: If the revision or repository is not found.
-    """
-
-    storage_keys = await get_storage_keys_for_revision(namespace, repo, revision)
-    deleted_files = await delete_files_for_revision(namespace, repo, revision)
-    deleted_revision = await delete_revision(namespace, repo, revision)
-    if not deleted_revision and not deleted_files:
-        raise HTTPException(status_code=404, detail=REVISION_NOT_FOUND_DETAIL)
-    provider = get_storage_provider()
-    for object_key in storage_keys:
-        if await storage_key_is_referenced(object_key):
-            continue
-        try:
-            await provider.delete_file(object_key)
-        except Exception:
-            logging.exception(
-                "Revision metadata deleted but storage cleanup failed",
-                extra={"namespace": namespace, "repo": repo, "revision": revision, "object_key": object_key},
-            )
-    return RevisionDeleteResponse(status="deleted", repo=f"{namespace}/{repo}", revision=revision)
 
 
 def _local_file_response(local_path, file_record):
