@@ -100,6 +100,7 @@ jobs:
   unit-test:
     name: Python Unit Test
     needs: [ security, post-commit-check ]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     env:
       # Kept current by `just update_versions`. To hold one back when the latest is broken, add
@@ -126,6 +127,25 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    # A pgvector-enabled Postgres (not plain postgres) because the gen3_embeddings
+    # migrations run `CREATE EXTENSION IF NOT EXISTS vector`. The test fixtures also
+    # create/drop databases and roles, so they connect as the postgres superuser.
+    # NOTE: this is a Bitnami image, so it takes POSTGRESQL_* env vars, not POSTGRES_*.
+    services:
+      postgres:
+        image: quay.io/cdis/docker-bitnami-pgvector:16
+        env:
+          # not a credential: trust auth for a throwaway CI container, so there is no
+          # password to commit. detect-secrets flags any key containing "PASSWORD".
+          ALLOW_EMPTY_PASSWORD: 'yes'  # pragma: allowlist secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
@@ -174,6 +194,7 @@ jobs:
     name: Build Image and Push - Gen3 Embeddings
     uses: uc-cdis/.github/.github/workflows/image_build_push.yaml@master
     needs: [post-commit-check, security, unit-test]
+    if: ${{ !failure() && !cancelled() }}
     with:
       DOCKERFILE_LOCATION: "./Dockerfile.k8s"
       DOCKERFILE_BUILD_CONTEXT: '.'
@@ -189,6 +210,7 @@ jobs:
     name: Build Image and Push - Gen3 Inference
     uses: uc-cdis/.github/.github/workflows/image_build_push.yaml@master
     needs: [post-commit-check, security, unit-test]
+    if: ${{ !failure() && !cancelled() }}
     with:
       DOCKERFILE_LOCATION: "./Dockerfile.k8s"
       BUILD_PLATFORMS: "linux/amd64"
@@ -205,6 +227,7 @@ jobs:
     name: Build Image and Push - Gen3 AI Model Repo
     uses: uc-cdis/.github/.github/workflows/image_build_push.yaml@master
     needs: [post-commit-check, security, unit-test]
+    if: ${{ !failure() && !cancelled() }}
     with:
       DOCKERFILE_LOCATION: "./Dockerfile.k8s"
       BUILD_PLATFORMS: "linux/amd64"

@@ -2,9 +2,14 @@
 
 from fastapi import APIRouter, Request
 
-from common import auth as common_auth
-from common.auth import authorize_request, get_allowed_authz_from_mapping
+from common.auth import (
+    AuthzConfig,
+    authorize_request,
+    get_allowed_authz_for_request,
+)
 from gen3_ai_model_repo import config
+
+AUTHZ = AuthzConfig(service_name=config.AUTHZ_SERVICE_NAME)
 
 AUTHORIZATION_RESPONSES = {
     401: {"description": "User unauthenticated"},
@@ -86,11 +91,10 @@ async def get_allowed_repository_paths(request: Request) -> list[str] | None:
     cached = getattr(request.state, "allowed_repository_paths", None)
     if cached is not None:
         return cached
-    mapping = await common_auth.get_authz_mapping(request)
-    allowed = get_allowed_authz_from_mapping(
-        mapping,
-        service=config.AUTHZ_SERVICE_NAME,
+    allowed = await get_allowed_authz_for_request(
+        request=request,
         method="read",
+        authz_config=AUTHZ,
     )
     allowed = [path for path in allowed if path.startswith("/ai_model_repo/")]
     request.state.allowed_repository_paths = allowed

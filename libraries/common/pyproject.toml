@@ -9,7 +9,7 @@ requires-python = "~=3.13.0"
 #     "gen3pyutils @ git+https://github.com/uc-cdis/gen3pyutils.git@feat/metrics-improvements",
 dependencies = [
   "asyncpg>=0.31.0",
-  "authutils>=8.0.0",
+  "authutils>=9.0.0",
   # The `observability` extra carries the tracing, profiling and request-metrics helpers that
   # common/telemetry.py, common/profiling.py and the services' metrics middleware are built on,
   # along with the OpenTelemetry and Pyroscope packages they need.
