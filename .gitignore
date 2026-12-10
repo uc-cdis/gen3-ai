@@ -244,3 +244,6 @@ tmp/
 *.bak
 .benchmarks
 *.zip
+
+# Generated local model-repository storage.
+/services/gen3_ai_model_repo/data/test/repo/

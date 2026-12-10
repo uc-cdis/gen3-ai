@@ -15,15 +15,14 @@ dependencies = [
   # along with the OpenTelemetry and Pyroscope packages they need.
   "gen3pyutils[observability]>=3.0.0",
   "click>=8.3.1",
-  "fastapi>=0.128.0",
+  "fastapi>=0.163.2",
   "gen3authz>=3.0.1",
   "gen3logging>=2.0.0",
-  "opentelemetry-api>=1.39.1",
-  # 0.66b1 is the first release with HTTPX2ClientInstrumentor (authutils>=9 uses httpx2)
-  "opentelemetry-instrumentation-httpx>=0.66b1",
+  "opentelemetry-api>=1.45.2",
+  "opentelemetry-instrumentation-httpx>=0.65b0",
   "opentelemetry-instrumentation-asyncpg>=0.65b0",
   "opentelemetry-instrumentation-requests>=0.65b0",
-  "opentelemetry-sdk>=1.39.1",
+  "opentelemetry-sdk>=1.45.2",
   "prometheus-client>=0.24.1",
   "pytest>=9.0.2",
   "python-dotenv>=1.2.2",
@@ -46,11 +45,11 @@ dependencies = [
   "ruff",
   "pytest-xdist",
   # `starlette.testclient` imports httpx2 and only falls back to httpx with a deprecation
-  # warning, so TestClient needs this. authutils>=9 also requires httpx2 at runtime for its
-  # JWKS fetches. gen3authz still requires httpx, a separate distribution, so common/telemetry.py
-  # instruments both.
-  "httpx2>=2.12.0",
-  "pylint>=4.0.5",
+  # warning, so TestClient needs this. Test-only: the runtime httpx that authutils and
+  # gen3authz require is a separate distribution and stays where it is, which is also what
+  # HTTPXClientInstrumentor instruments.
+  "httpx2>=2.18.0",
+  "pylint>=4.0.9",
   "dotenv>=0.9.9",
   "sqlfluff>=4.2.2",
   # pinned tightly: ty is pre-1.0 and rules change between releases
