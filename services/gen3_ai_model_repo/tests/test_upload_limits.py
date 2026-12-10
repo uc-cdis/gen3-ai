@@ -6,6 +6,7 @@ import json
 from typing import Any, cast
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -13,6 +14,7 @@ from gen3_ai_model_repo.database.db import get_data_access_layer
 from gen3_ai_model_repo.main import get_app
 from gen3_ai_model_repo.routes.ai_models_uploads import (
     _cleanup_attempt_objects,
+    _iter_commit_records,
     _parse_commit_operations,
     commit_huggingface_files,
 )
@@ -61,6 +63,49 @@ def test_commit_streamed_oversize_is_rejected_without_mutation(monkeypatch):
 
     response = client.post("/api/models/ns/repo/commit/main", content=chunks())
     assert response.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_iter_commit_records_rejects_unterminated_oversized_record(monkeypatch):
+    """An oversized record is rejected without waiting for a newline."""
+    import gen3_ai_model_repo.routes.ai_models_uploads as uploads
+
+    monkeypatch.setattr(uploads.config, "COMMIT_MAX_RECORD_BYTES", 4)
+
+    class RequestWithoutNewline:
+        headers = {}
+
+        async def stream(self):
+            yield b"xxxxx"
+            raise AssertionError("parser waited for another chunk")
+
+    with pytest.raises(Exception, match="Commit record exceeds"):
+        records = _iter_commit_records(cast(Any, RequestWithoutNewline()))
+        await anext(records)
+
+
+@pytest.mark.asyncio
+async def test_iter_commit_records_enforces_operation_count(monkeypatch):
+    """File operations are counted incrementally before they are yielded."""
+    import gen3_ai_model_repo.routes.ai_models_uploads as uploads
+
+    monkeypatch.setattr(uploads.config, "MAX_UPLOAD_FILES", 1)
+    request = _stream_request(
+        [{"key": "deletedFile", "value": {"path": "a"}}, {"key": "deletedFile", "value": {"path": "b"}}]
+    )
+
+    records = _iter_commit_records(request)
+    assert await anext(records)
+    with pytest.raises(Exception, match="Too many files"):
+        await anext(records)
+
+
+def test_default_record_limit_covers_regular_file_base64_boundary():
+    """The default record cap exceeds encoded content below the LFS threshold."""
+    from gen3_ai_model_repo import config
+
+    encoded_bytes = ((config.HF_LFS_THRESHOLD_BYTES - 1) * 4 + 2) // 3
+    assert encoded_bytes < config.COMMIT_MAX_RECORD_BYTES
 
 
 def _stream_request(lines: list[dict]) -> Request:
@@ -135,6 +180,68 @@ async def test_parse_closes_spooled_file_after_aggregate_limit(monkeypatch):
     ]
     with pytest.raises(Exception, match="Total inline commit size"):
         await _parse_commit_operations(_stream_request(lines))
+    assert created and all(file.closed for file in created)
+
+
+@pytest.mark.asyncio
+async def test_inline_file_below_lfs_threshold_is_accepted(monkeypatch):
+    """Inline content strictly below the LFS threshold is staged successfully."""
+    import gen3_ai_model_repo.routes.ai_models_uploads as uploads
+
+    monkeypatch.setattr(uploads.config, "HF_LFS_THRESHOLD_BYTES", 4)
+    monkeypatch.setattr(uploads.config, "COMMIT_MAX_RECORD_BYTES", 1024)
+    additions, lfs_additions, deletes = await _parse_commit_operations(
+        _stream_request([_regular_record(content=b"abc")])
+    )
+    try:
+        assert [(path, size) for path, _, size, _ in additions] == [("a.txt", 3)]
+        assert lfs_additions == []
+        assert deletes == []
+    finally:
+        for _, staged_file, _, _ in additions:
+            staged_file.close()
+
+
+@pytest.mark.asyncio
+async def test_oversized_first_inline_file_is_rejected_before_spooling(monkeypatch):
+    """An oversized first inline file is rejected before temporary allocation."""
+    import gen3_ai_model_repo.routes.ai_models_uploads as uploads
+
+    created = []
+    monkeypatch.setattr(uploads.config, "HF_LFS_THRESHOLD_BYTES", 4)
+    monkeypatch.setattr(uploads.config, "COMMIT_MAX_RECORD_BYTES", 1024)
+    monkeypatch.setattr(
+        uploads.tempfile,
+        "SpooledTemporaryFile",
+        lambda *args, **kwargs: created.append(object()),
+    )
+    with pytest.raises(HTTPException) as raised:
+        await _parse_commit_operations(_stream_request([_regular_record(content=b"abcd")]))
+    assert raised.value.status_code == 422
+    assert raised.value.detail == "Files at or above the LFS threshold must use LFS"
+    assert created == []
+
+
+@pytest.mark.asyncio
+async def test_threshold_failure_closes_prior_inline_spool(monkeypatch):
+    """A later threshold failure closes a previously staged inline file."""
+    import gen3_ai_model_repo.routes.ai_models_uploads as uploads
+
+    created = []
+    original = uploads.tempfile.SpooledTemporaryFile
+    monkeypatch.setattr(uploads.config, "HF_LFS_THRESHOLD_BYTES", 4)
+    monkeypatch.setattr(uploads.config, "COMMIT_MAX_RECORD_BYTES", 1024)
+    monkeypatch.setattr(
+        uploads.tempfile,
+        "SpooledTemporaryFile",
+        lambda *args, **kwargs: created.append(original(*args, **kwargs)) or created[-1],
+    )
+    with pytest.raises(HTTPException) as raised:
+        await _parse_commit_operations(
+            _stream_request([_regular_record(content=b"abc"), _regular_record(path="large", content=b"abcd")])
+        )
+    assert raised.value.status_code == 422
+    assert raised.value.detail == "Files at or above the LFS threshold must use LFS"
     assert created and all(file.closed for file in created)
 
 
@@ -237,6 +344,50 @@ def _commit_request(records):
 
 def _regular_record(path="a.txt", content=b"payload"):
     return {"key": "file", "value": {"path": path, "encoding": "base64", "content": base64.b64encode(content).decode()}}
+
+
+@pytest.mark.asyncio
+async def test_threshold_rejection_does_not_write_or_complete(monkeypatch):
+    """Commit threshold rejection preserves storage and skips completion."""
+    import gen3_ai_model_repo.routes.ai_models_uploads as uploads
+
+    provider = _CommitProvider()
+    dal = _CommitDAL()
+    monkeypatch.setattr(uploads.config, "HF_LFS_THRESHOLD_BYTES", 4)
+    monkeypatch.setattr(uploads.config, "COMMIT_MAX_RECORD_BYTES", 1024)
+    monkeypatch.setattr(uploads, "get_storage_provider", lambda: provider)
+    with pytest.raises(HTTPException) as raised:
+        await commit_huggingface_files(
+            "ns", "repo", "main", _commit_request([_regular_record(content=b"abcd")]), cast(Any, dal)
+        )
+    assert raised.value.status_code == 422
+    assert provider.objects == {"existing": b"keep"}
+    assert not provider.uploaded
+    assert not dal.rows
+
+
+@pytest.mark.asyncio
+async def test_aggregate_rejection_does_not_write_or_complete(monkeypatch):
+    """Aggregate inline-size rejection preserves storage and skips completion."""
+    import gen3_ai_model_repo.routes.ai_models_uploads as uploads
+
+    provider = _CommitProvider()
+    dal = _CommitDAL()
+    monkeypatch.setattr(uploads.config, "MAX_UPLOAD_BYTES", 3)
+    monkeypatch.setattr(uploads.config, "COMMIT_MAX_RECORD_BYTES", 1024)
+    monkeypatch.setattr(uploads, "get_storage_provider", lambda: provider)
+    with pytest.raises(HTTPException) as raised:
+        await commit_huggingface_files(
+            "ns",
+            "repo",
+            "main",
+            _commit_request([_regular_record(content=b"ab"), _regular_record(path="b", content=b"cd")]),
+            cast(Any, dal),
+        )
+    assert raised.value.status_code == 413
+    assert provider.objects == {"existing": b"keep"}
+    assert not provider.uploaded
+    assert not dal.rows
 
 
 @pytest.mark.asyncio

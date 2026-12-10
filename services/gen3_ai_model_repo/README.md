@@ -187,11 +187,31 @@ The supported service test entry point is:
 ```bash
 just test gen3_ai_model_repo
 ```
-It provisions isolated PostgreSQL, local storage, and a service process; runs
-PostgreSQL regressions plus real `HfApi` and `hf` CLI protocol tests; and
-cleans up its resources. Required prerequisites fail clearly and are not
-silently skipped. External S3/SeaweedFS deployment scenarios belong in
-gen3-code-vigil and are separate from this default workflow.
+The test setup reads `PG*` connection settings from the shell; it does not
+load the service `.env`. It requires an already-running PostgreSQL server and
+creates and migrates isolated temporary worker databases on that server. The
+connection role must be allowed to create and drop those fixture-owned
+databases. Each worker starts its own Model Repo service with temporary local
+storage; no separately running service or SeaweedFS deployment is required.
+The documented defaults are `PGHOST=localhost`, `PGPORT=5432`,
+`PGUSER=postgres`, `PGPASSWORD` empty, and `PGDATABASE=postgres`. Adjust these
+settings for your local PostgreSQL instance, for example (the credentials
+below are example local credentials):
+```bash
+PGHOST=127.0.0.1 \
+PGPORT=5433 \
+PGUSER=postgres \
+PGPASSWORD=postgres \
+PGDATABASE=postgres \
+just test gen3_ai_model_repo
+```
+If the connection is refused, check that PostgreSQL is running and that the
+host and port are correct. For authentication or role errors, check the
+credentials and the PostgreSQL instance. For database-creation permission
+errors, use a test role permitted to create and drop the fixture-owned
+databases. Required prerequisites fail clearly and are not silently skipped.
+External S3/SeaweedFS deployment scenarios belong in gen3-code-vigil and are
+separate from this default workflow.
 Repository checks are separate from the image build:
 ```bash
 just lint gen3_ai_model_repo
