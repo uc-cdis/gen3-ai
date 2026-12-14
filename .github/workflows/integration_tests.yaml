@@ -8,6 +8,8 @@ jobs:
     uses: uc-cdis/.github/.github/workflows/integration_tests.yaml@master
     with:
       SERVICE_TO_TEST: gen3_embeddings
+      # images are pushed per service, not under the GitHub repo name
+      QUAY_REPO: gen3_embeddings
       # TODO: remove the below once we merge helm and test updates
       TEST_REPO_BRANCH: chore/test_gen3_embedding
       HELM_BRANCH: feat/gen3-embeddings
