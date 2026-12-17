@@ -3,8 +3,7 @@ Tests the tracing setup common/telemetry.py hands to every service.
 
 The span helpers themselves - `traced`, `no_trace`, `instrument_class`, `instrument_module` -
 live in `gen3pyutils.observability.tracing` and are tested there. What is checked here is the
-set of paths common.config exempts, and that outbound HTTP from both client libraries in use is
-traced.
+set of paths common.config exempts, and that outbound HTTP is traced.
 """
 
 import threading
@@ -12,13 +11,12 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
-import httpx
 import httpx2
 import pytest
 from fastapi import FastAPI
 from opentelemetry import trace
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
-from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor, HTTPXClientInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from opentelemetry.instrumentation.logging import LoggingInstrumentor
 from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
@@ -114,7 +112,6 @@ def spans(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
     yield exporter
 
     for instrumentor in (
-        HTTPXClientInstrumentor(),
         HTTPX2ClientInstrumentor(),
         RequestsInstrumentor(),
         AsyncPGInstrumentor(),
@@ -126,21 +123,11 @@ def spans(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
     exporter.shutdown()
 
 
-@pytest.mark.parametrize(
-    "client_module",
-    [
-        # gen3authz's calls to the policy engine
-        httpx,
-        # authutils' OIDC discovery and JWKS fetches
-        httpx2,
-    ],
-    ids=lambda module: module.__name__,
-)
-def test_outbound_http_is_traced(client_module: Any, upstream: str, spans: InMemorySpanExporter) -> None:
-    """A request made with either HTTP client library records a client span for its URL."""
+def test_outbound_http_is_traced(upstream: str, spans: InMemorySpanExporter) -> None:
+    """An httpx2 request, as gen3authz and authutils make, records a client span for its URL."""
     url = f"{upstream}/jwt/keys"
 
-    with client_module.Client() as client:
+    with httpx2.Client() as client:
         client.get(url).raise_for_status()
 
     client_spans = [

@@ -16,10 +16,10 @@ dependencies = [
   "gen3pyutils[observability]>=3.0.0",
   "click>=8.3.1",
   "fastapi>=0.128.0",
-  "gen3authz>=3.0.1",
+  "gen3authz>=4.0.0",
   "gen3logging>=2.0.0",
   "opentelemetry-api>=1.39.1",
-  # 0.66b1 is the first release with HTTPX2ClientInstrumentor (authutils>=9 uses httpx2)
+  # 0.66b1 is the first release with HTTPX2ClientInstrumentor
   "opentelemetry-instrumentation-httpx>=0.66b1",
   "opentelemetry-instrumentation-asyncpg>=0.65b0",
   "opentelemetry-instrumentation-requests>=0.65b0",
@@ -46,9 +46,8 @@ dependencies = [
   "ruff",
   "pytest-xdist",
   # `starlette.testclient` imports httpx2 and only falls back to httpx with a deprecation
-  # warning, so TestClient needs this. authutils>=9 also requires httpx2 at runtime for its
-  # JWKS fetches. gen3authz still requires httpx, a separate distribution, so common/telemetry.py
-  # instruments both.
+  # warning, so TestClient needs this. authutils>=9 and gen3authz>=4 also require httpx2 at
+  # runtime, for JWKS fetches and policy-engine calls.
   "httpx2>=2.12.0",
   "pylint>=4.0.5",
   "dotenv>=0.9.9",

@@ -3,7 +3,7 @@
 from typing import Union
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 from fastapi import APIRouter, HTTPException
 from openresponses_types.types import (
     # Request body
@@ -176,13 +176,13 @@ async def get_ai_model_info(body: CreateResponseBody) -> dict:
     ai_model_url = None
 
     primary_url = f"{GEN3_AI_MODEL_REPO_URL}/ai-models/{ai_model}"
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         response = None
         # TODO: use auth: HOST_TO_CREDS
 
         # TODO: FOR TESTING, REMOVE THIS
         if MOCK_AI_MODEL_REPO_REPONSE:
-            response = httpx.Response(
+            response = httpx2.Response(
                 # json={
                 #     "name": ai_model,
                 #     "url": "https://api.openai.com/v1/",
