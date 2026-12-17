@@ -36,11 +36,6 @@ catches values that overflow float16 (above ~65504) before anything is sent.
 - Little-endian specifically because it is the native order of the x86 and ARM hosts we run
   on, so the conversion costs nothing there.
 
-**The byte order is part of the stored data.** `embedding_hash_v2` values already in the
-table were computed over little-endian bytes. Changing `_STORAGE_DTYPE` would make new hashes
-disagree with existing rows, and identical content would stop being recognized as a
-duplicate. Treat it as fixed.
-
 ## Database layer: pgvector objects
 
 `hashing.to_pgvector_rows` wraps each surviving row in a pgvector `Vector` (for `vector`
