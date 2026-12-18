@@ -38,11 +38,8 @@ jobs:
     name: Post-Commit Validation of Pre-Commit Checks (Includes Linting)
     uses: uc-cdis/.github/.github/workflows/pre_commit.yaml@master
     with:
-      # Kept current by `just update_versions`. To hold one back when the latest is broken, add
-      # `# allow-old-version` inline (once per file).
-      #
-      # IMPORTANT: If you are reading this and `# allow-old-version` is present, try removing it and
-      # running `just update_versions` and if CI passes, leave it off! We want to stay up to date.
+      # Repeats the workflow-level env above: `with:` of a reusable workflow call cannot read
+      # the `env` context. Kept current by `just update_versions` along with it.
       UV_VERSION: '0.13.17'
       JUST_VERSION: '1.59.0'
       DBMATE_VERSION: 'v2.39.0'
