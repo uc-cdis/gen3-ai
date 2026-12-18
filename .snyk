@@ -7,6 +7,13 @@ ignore:
     - '*':
         reason: The affected code path is not reachable here
         created: 2026-10-13T00:00:00.000Z
+  SNYK-PYTHON-PYYAML-23352466:
+    - '*':
+        reason: >-
+          No fixed release yet. Only parses trusted YAML here (sqlfluff config, uvicorn log
+          config, starlette schema docstrings), never request input
+        created: 2026-12-17T00:00:00.000Z
+        expires: 2027-03-17T00:00:00.000Z
   'snyk:lic:pip:pathspec:MPL-2.0':
     - '*':
         reason: False Positive license issue
