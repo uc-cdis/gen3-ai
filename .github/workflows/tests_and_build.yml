@@ -61,13 +61,6 @@ jobs:
     name: Manual Synk Scan for uv
     runs-on: ubuntu-latest
     env:
-      # Kept current by `just update_versions`. To hold one back when the latest is broken, add
-      # `# allow-old-version` inline (once per file). Temporary only: if you are reading this and
-      # a marker is present, try removing it; if CI passes, leave it off.
-      UV_VERSION: '0.13.17'
-      JUST_VERSION: '1.59.0'
-      PYTHON_VERSION: '3.13'
-      DBMATE_VERSION: 'v2.39.0'
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
     steps:
       - name: Check out code
@@ -114,13 +107,6 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     env:
-      # Kept current by `just update_versions`. To hold one back when the latest is broken, add
-      # `# allow-old-version` inline (once per file). Temporary only: if you are reading this and
-      # a marker is present, try removing it; if CI passes, leave it off.
-      UV_VERSION: '0.13.17'
-      JUST_VERSION: '1.59.0'
-      PYTHON_VERSION: '3.13'
-      DBMATE_VERSION: 'v2.39.0'
       PGHOST: 'localhost'
       PGPORT: 5432
       PGUSER: 'postgres'
