@@ -89,7 +89,6 @@ GEN3_AI_MODEL_REPO_URL = starlette_config(
     "GEN3_AI_MODEL_REPO_URL", default="http://gen3-ai-model-repo-service", cast=str
 )
 GEN3_EMBEDDINGS_URL = starlette_config("GEN3_EMBEDDINGS_URL", default="http://gen3-embeddings-service", cast=str)
-GEN3_INFERENCE_URL = starlette_config("GEN3_INFERENCE_URL", default="http://gen3-inference-service", cast=str)
 
 # Endpoints that exist to be polled or fetched by a browser, and are not worth observability
 # (metrics or tracing).
@@ -119,8 +118,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT = starlette_config(
 # pair fails at export time, not at startup.
 OTEL_EXPORTER_OTLP_PROTOCOL = starlette_config("OTEL_EXPORTER_OTLP_PROTOCOL", default="http/protobuf", cast=str)
 # Kill switch for the per-function spans that common/telemetry.py's `traced` and `instrument_*`
-# helpers add. Turning this on leaves the library instrumentation (FastAPI, asyncpg, httpx, httpx2,
-# requests, logging) running, so requests and queries are still traced with less detail.
+# helpers add. Turning this on leaves the library instrumentation (FastAPI, asyncpg, httpx2, requests,
+# logging) running, so requests and queries are still traced with less detail.
 FORCE_DISABLE_CUSTOM_TRACING = starlette_config("FORCE_DISABLE_CUSTOM_TRACING", cast=bool, default=False)
 
 # `traced` decides whether to wrap when the module it decorates is imported, which is before any
