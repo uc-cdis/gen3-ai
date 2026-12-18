@@ -175,10 +175,14 @@ async def authorize_request(
         and no token is provided, the check is also bypassed.
     """
     if config.ALLOW_ANONYMOUS_ACCESS:
-        logging.debug("ALLOW_ANONYMOUS_ACCESS mode is on, BYPASSING authorization check")
+        logging.warning(
+            "ALLOW_ANONYMOUS_ACCESS is enabled: authorization is unconditionally bypassed. "
+            "FOR NON-PRODUCTION USE ONLY!!"
+        )
         return
 
-    if config.DEBUG_SKIP_AUTH and not token:
+    supplied_authorization = request is not None and bool(request.headers.get("authorization"))
+    if config.DEBUG_SKIP_AUTH and not token and not supplied_authorization:
         logging.warning("DEBUG_SKIP_AUTH mode is on and no token was provided, BYPASSING authorization check")
         return
 
@@ -194,8 +198,8 @@ async def authorize_request(
     try:
         user_id = await get_user_id(token, request, authz_config=authz_config)
     except HTTPException as exc:
-        logging.debug(f"Unable to determine user_id. Defaulting to `Unknown`. Exc: {exc}")
-        user_id = "Unknown"
+        logging.warning("Supplied bearer token failed validation; rejecting authorization request")
+        raise exc
 
     client = authz_config.arborist_client(request) if authz_config else arborist
 
